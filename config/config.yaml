@@ -34,7 +34,7 @@ data:
     select_columns: true         # leer solo las columnas necesarias: el CSV de un semestre pesa ~630 MB
     aggregate_on_read: true      # pre-agregar por mes mientras se lee: ~75 M filas -> ~80 mil filas
     chunk_rows: 500000
-    max_files: null              # poner 1 o 2 para pruebas rápidas contra MinIO
+    max_files: 1              # poner 1 o 2 para pruebas rápidas contra MinIO
   validation:
     min_rows: 100
     min_months: 24
