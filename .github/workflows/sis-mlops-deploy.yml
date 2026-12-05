@@ -1,0 +1,47 @@
+name: sis-mlops
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt && pip install --no-deps -e .
+      - run: ruff check src tests main.py
+      - run: ruff format --check src tests main.py
+      - run: mypy src
+      - run: pytest -q
+
+  deploy:
+    # Entrena EN LA VPS: sincroniza el código por SSH y lanza el job de entrenamiento
+    needs: quality
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preparar SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+      - name: Sincronizar código
+        run: |
+          rsync -az --delete -e "ssh -i ~/.ssh/id_deploy" \
+            --exclude .git --exclude .env --exclude datasets --exclude models --exclude reports \
+            ./ "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${{ secrets.VPS_PATH }}/"
+      - name: Entrenar en la VPS y reiniciar la API
+        run: |
+          ssh -i ~/.ssh/id_deploy "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" "set -e; cd ${{ secrets.VPS_PATH }}; \
+            docker compose build; \
+            docker compose --profile train run --rm trainer; \
+            docker compose up -d api; \
+            sh check_deploy.sh"

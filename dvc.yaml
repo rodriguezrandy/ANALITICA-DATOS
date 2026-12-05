@@ -1,0 +1,25 @@
+stages:
+  ingest:
+    cmd: python main.py ingest
+    deps: [src/sis_mlops/data/ingestion.py, config/config.yaml]
+    outs: [datasets/raw]
+  validate:
+    cmd: python main.py validate
+    deps: [datasets/raw]
+    outs: [reports/validation]
+  preprocess:
+    cmd: python main.py preprocess
+    deps: [datasets/raw, src/sis_mlops/data/preprocessing.py]
+    outs: [datasets/processed]
+  features:
+    cmd: python main.py features
+    deps: [datasets/processed, src/sis_mlops/features]
+    outs: [datasets/features]
+  train:
+    cmd: python main.py train
+    deps: [datasets/features, config/hyperparameters.yaml, src/sis_mlops/training]
+    outs: [models/current]
+  evaluate:
+    cmd: python main.py evaluate
+    deps: [models/current]
+    metrics: [reports/metrics.json:{cache: false}]

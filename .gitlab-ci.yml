@@ -1,0 +1,30 @@
+stages: [lint, test, build, deploy]
+
+default:
+  image: python:3.12-slim
+
+lint:
+  stage: lint
+  script:
+    - pip install -r requirements-dev.txt && pip install --no-deps -e .
+    - ruff check src tests main.py
+    - ruff format --check src tests main.py
+    - mypy src
+
+test:
+  stage: test
+  script:
+    - pip install -r requirements-dev.txt && pip install --no-deps -e .
+    - pytest -q
+
+deploy_vps:
+  stage: deploy
+  only: [main]
+  before_script:
+    - apt-get update && apt-get install -y openssh-client rsync
+    - install -m 700 -d ~/.ssh
+    - echo "$VPS_SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+    - ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+  script:
+    - rsync -az --delete -e "ssh -i ~/.ssh/id_deploy" --exclude .git --exclude .env --exclude datasets --exclude models --exclude reports ./ "$VPS_USER@$VPS_HOST:$VPS_PATH/"
+    - ssh -i ~/.ssh/id_deploy "$VPS_USER@$VPS_HOST" "cd $VPS_PATH && docker compose build && docker compose --profile train run --rm trainer && docker compose up -d api && sh check_deploy.sh"

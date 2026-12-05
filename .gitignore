@@ -1,0 +1,34 @@
+# secretos: NUNCA subir (el repositorio es público)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_rsa*
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# datos y artefactos generados
+datasets/*
+!datasets/**/.gitkeep
+models/*
+!models/**/.gitkeep
+reports/*
+!reports/**/.gitkeep
+experiments/*
+!experiments/**/.gitkeep
+logs/
+mlruns/
+mlruns.db
+*.log
+.ipynb_checkpoints/

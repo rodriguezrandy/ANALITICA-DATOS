@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.env
+datasets
+models
+reports
+experiments
+logs
+mlruns
+mlruns.db
+tests
+docs
