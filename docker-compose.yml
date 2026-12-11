@@ -8,7 +8,13 @@ x-sis-env: &sis-env
   MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?defina MINIO_ACCESS_KEY}
   MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?defina MINIO_SECRET_KEY}
   MINIO_SECURE: "false"
-  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://host.docker.internal:5000}
+  # MLflow existente de la VPS: comparte la red del proyecto (alias 'mlflow'); escucha solo en 127.0.0.1 del host
+  MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+  MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-http://host.docker.internal:9000}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+  MLFLOW_HTTP_REQUEST_MAX_RETRIES: "1"
+  MLFLOW_HTTP_REQUEST_TIMEOUT: "10"
   API_KEY: ${API_KEY:-}
 
 services:
@@ -25,6 +31,7 @@ services:
     volumes:
       - sis_models:/app/models
       - sis_reports:/app/reports
+      - sis_datasets:/app/datasets:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
