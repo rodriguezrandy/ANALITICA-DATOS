@@ -47,3 +47,16 @@ class ModelInfoResponse(BaseModel):
     history_end: str
     series: int
     extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=1000, description="Pregunta para el agente")
+
+
+class AskResponse(BaseModel):
+    answer: str
+    tools_used: list[str]
+    rounds: int
+    results: list[dict[str, object]] = Field(
+        default_factory=list, description="Salida estructurada de cada herramienta"
+    )

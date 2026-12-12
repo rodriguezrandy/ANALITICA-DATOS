@@ -68,6 +68,10 @@ class IngestionConfig(_StrictModel):
     aggregate_on_read: bool = True
     chunk_rows: int = Field(default=500_000, gt=0)  # filas por bloque al leer CSV grandes
     max_files: int | None = Field(default=None, ge=1)  # útil para pruebas rápidas
+    cube_dimensions: list[str] = Field(
+        default_factory=list,
+        description="Columnas extra para un cubo de análisis cruzado con periodo, región y nivel (no afecta al modelo)",
+    )
 
 
 class ValidationConfig(_StrictModel):
@@ -164,6 +168,24 @@ class ApiConfig(_StrictModel):
     port: int = Field(default=8010, ge=1, le=65535)
 
 
+class AssistantConfig(_StrictModel):
+    """RAG + optimización + agente (Claude con herramientas)."""
+
+    corpus_dir: str = "docs"  # se indexan .md, .txt y .pdf de forma recursiva
+    index_dir: str = "models/rag"
+    chunk_chars: int = Field(default=900, ge=200)
+    chunk_overlap: int = Field(default=150, ge=0)
+    top_k: int = Field(default=4, ge=1, le=20)
+    min_score: float = Field(default=0.05, ge=0.0, le=1.0)
+    provider: Literal["anthropic", "openai_compatible"] = "anthropic"
+    base_url: str | None = Field(default=None, description="Solo para openai_compatible (Groq, Gemini, Ollama...)")
+    model: str = "claude-sonnet-5-5"
+    max_tokens: int = Field(default=1500, ge=256)
+    max_tool_rounds: int = Field(default=6, ge=1, le=15)
+    productivity_per_professional: float = Field(default=600.0, gt=0, description="Atenciones/mes por profesional")
+    level_weights: dict[str, float] = Field(default_factory=lambda: {"0": 1.0, "I": 1.5, "II": 1.2, "III": 1.0})
+
+
 class DataConfig(_StrictModel):
     source: Literal["local", "minio"] = "local"
     minio: MinioDataConfig = Field(default_factory=MinioDataConfig)
@@ -189,6 +211,7 @@ class AppConfig(_StrictModel):
     inference: InferenceConfig = Field(default_factory=InferenceConfig)
     monitoring: MonitoringConfig = Field(default_factory=MonitoringConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
+    assistant: AssistantConfig = Field(default_factory=AssistantConfig)
 
     @model_validator(mode="after")
     def _check_consistency(self) -> AppConfig:
@@ -249,6 +272,8 @@ class EnvSettings(BaseSettings):
     mlflow_bucket: str = "mlflow-artifacts"
 
     api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
+    llm_api_key: SecretStr | None = None  # clave del proveedor openai_compatible (Groq, Gemini...)
     api_bind: str = "127.0.0.1"
     api_port: int = 8010
 

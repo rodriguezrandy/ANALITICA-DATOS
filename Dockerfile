@@ -6,6 +6,7 @@ COPY pyproject.toml requirements.txt ./
 COPY src ./src
 RUN pip install -r requirements.txt && pip install --no-deps -e .
 COPY config ./config
+COPY docs ./docs
 COPY main.py ./
 RUN useradd -m app && mkdir -p datasets models reports experiments logs && chown -R app /app
 USER app

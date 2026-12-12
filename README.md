@@ -36,6 +36,12 @@ pytest -q
 `VPS_HOST`, `VPS_USER`, `VPS_PATH`, `VPS_SSH_KEY`. En la VPS, un `.env` junto al compose con
 `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `API_KEY`. El repositorio es público: nunca subir `.env`.
 
+## Asistente (RAG + agente)
+
+`python main.py serve` y abrir `http://127.0.0.1:8010/chat`: chat con gráficos que consulta el histórico,
+pronostica, optimiza la asignación de profesionales y busca en los documentos de `docs/`. El LLM se configura en
+`config/config.yaml` (`assistant.provider`) y la clave va en `.env`. Ver `docs/ASISTENTE_LLM.md`.
+
 ## Comandos
 
 `seed, inspect-source, ingest, validate, eda, preprocess, features, optimize, train, evaluate,

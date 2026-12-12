@@ -31,6 +31,30 @@ def test_ingesta_parquet_ignora_success_y_agrega_por_mes(config, source_dir):
     assert not frame.duplicated(subset=[PERIOD_COLUMN, "region", "nivel_eess"]).any()
 
 
+def test_cubo_de_dimensiones_conserva_el_total_y_normaliza_texto(config, source_dir):
+    config = config.model_copy(deep=True)
+    config.data.ingestion.cube_dimensions = ["sexo", "desc_servicio", "columna_que_no_existe"]
+    ingestor = DataIngestor(config, LocalParquetRepository(source_dir))
+    monthly, _ = ingestor.run()
+    cube = ingestor.cube
+
+    assert set(cube["dimension"]) == {"sexo", "servicio"}  # la inexistente se omite sin fallar
+    assert set(cube.loc[cube["dimension"] == "sexo", "valor"]) == {"MASCULINO", "FEMENINO"}
+    assert "ANCASH" in set(cube["region"]) and "ÁNCASH" not in set(
+        cube["region"]
+    )  # mismo texto que el preprocesamiento
+    for _, part in cube.groupby("dimension"):  # cada dimensión, sumada, reproduce el total de la serie mensual
+        assert part["atenciones_mensual"].sum() == monthly["atenciones_mensual"].sum()
+
+
+def test_sin_dimensiones_configuradas_no_hay_cubo(config, source_dir):
+    config = config.model_copy(deep=True)
+    config.data.ingestion.cube_dimensions = []
+    ingestor = DataIngestor(config, LocalParquetRepository(source_dir))
+    ingestor.run()
+    assert ingestor.cube.empty
+
+
 def test_ingesta_csv_zip_equivale_a_parquet(config, tmp_path):
     parquet_dir, zip_dir = tmp_path / "p", tmp_path / "z"
     generate_source(parquet_dir, start_year=2022, end_year=2023, regions=["LIMA"], seed=3, fmt="parquet")

@@ -4,15 +4,25 @@ Nota: este módulo NO usa ``from __future__ import annotations`` porque FastAPI 
 anotaciones de las dependencias. Se levanta con: ``uvicorn sis_mlops.api.main:create_app --factory``.
 """
 
+import json
 import secrets
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
 
 from sis_mlops import __version__
-from sis_mlops.api.schemas import HealthResponse, ModelInfoResponse, PredictRequest, PredictResponse
+from sis_mlops.api.schemas import (
+    AskRequest,
+    AskResponse,
+    HealthResponse,
+    ModelInfoResponse,
+    PredictRequest,
+    PredictResponse,
+)
 from sis_mlops.api.service import ModelService
-from sis_mlops.exceptions import ModelNotFoundError, SisMlopsError
+from sis_mlops.exceptions import LLMUnavailableError, ModelNotFoundError, SisMlopsError
 from sis_mlops.logging_config import get_logger
 from sis_mlops.settings import AppConfig, EnvSettings, ProjectPaths, get_config, get_settings
 
@@ -81,5 +91,38 @@ def create_app(
         except ModelNotFoundError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         return {"status": "recargado", "model_version": service.version}
+
+    state: dict[str, object] = {}
+
+    @app.post("/agent/ask", response_model=AskResponse, tags=["asistente"], dependencies=[Depends(require_api_key)])
+    def agent_ask(request: AskRequest) -> AskResponse:
+        """Agente con RAG + pronóstico + optimización. Exige X-API-Key si hay API_KEY configurada."""
+        from sis_mlops.assistant.factory import build_agent
+
+        try:
+            if "agent" not in state:
+                state["agent"] = build_agent(config, settings, ProjectPaths(config), service)
+            result = state["agent"].ask(request.question)  # type: ignore[attr-defined]
+        except (ModelNotFoundError, LLMUnavailableError) as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except SisMlopsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        results: list[dict[str, object]] = []
+        for call in result.tool_calls:
+            try:
+                results.append({"tool": call["tool"], "data": json.loads(call["output"])})
+            except ValueError:
+                continue
+        return AskResponse(
+            answer=result.answer,
+            tools_used=[c["tool"] for c in result.tool_calls],
+            rounds=result.rounds,
+            results=results,
+        )
+
+    @app.get("/chat", response_class=HTMLResponse, include_in_schema=False)
+    def chat_page() -> HTMLResponse:
+        """Interfaz web de chat para el usuario final (la página en sí no contiene secretos)."""
+        return HTMLResponse((Path(__file__).parent / "chat.html").read_text(encoding="utf-8"))
 
     return app

@@ -205,6 +205,87 @@ def pipeline(
     )
 
 
+# =============================================================================
+# Asistente: RAG + optimización + agente
+# =============================================================================
+@app.command("rag-index")
+def rag_index() -> None:
+    """Construye el índice RAG con los documentos de assistant.corpus_dir."""
+    from sis_mlops.assistant.factory import build_index
+
+    def run() -> None:
+        config, paths = get_config(), ProjectPaths(get_config())
+        index = build_index(config, paths)
+        typer.echo(f"Índice creado: {len(index.chunks)} fragmentos de {len(index.sources)} documentos")
+        for source in index.sources:
+            typer.echo(f"  - {source}")
+
+    _guard(run)
+
+
+@app.command("rag-search")
+def rag_search(
+    question: Annotated[str, typer.Argument(help="Consulta en lenguaje natural")],
+    k: Annotated[int, typer.Option(help="Fragmentos a devolver")] = 4,
+) -> None:
+    """Busca fragmentos relevantes en los documentos indexados (sin LLM)."""
+    from sis_mlops.assistant.factory import load_or_build_index
+
+    def run() -> None:
+        config = get_config()
+        hits = load_or_build_index(config, ProjectPaths(config)).search(question, k, config.assistant.min_score)
+        if not hits:
+            typer.echo("Sin fragmentos relevantes.")
+        for hit in hits:
+            typer.echo(f"[{hit['source']}] (similitud {hit['score']})\n{hit['text']}\n")
+
+    _guard(run)
+
+
+@app.command()
+def allocate(
+    professionals: Annotated[int, typer.Option(help="Profesionales disponibles")],
+    horizon: Annotated[int, typer.Option(help="Meses del pronóstico")] = 3,
+    region: Annotated[list[str] | None, typer.Option(help="Filtrar regiones (repetible)")] = None,
+    min_coverage: Annotated[float, typer.Option(help="Cobertura mínima por serie (0-1)")] = 0.0,
+) -> None:
+    """Reparte profesionales entre regiones y niveles (optimización) usando el pronóstico del champion."""
+    from sis_mlops.assistant.factory import build_tools
+
+    def run() -> None:
+        config = get_config()
+        tools = build_tools(config, ProjectPaths(config))
+        typer.echo(
+            tools.run(
+                "optimizar_asignacion",
+                {
+                    "profesionales": professionals,
+                    "horizonte": horizon,
+                    "regiones": region,
+                    "cobertura_minima": min_coverage,
+                },
+            )
+        )
+
+    _guard(run)
+
+
+@app.command()
+def ask(question: Annotated[str, typer.Argument(help="Pregunta para el agente")]) -> None:
+    """Pregunta al agente (Claude + herramientas). Requiere ANTHROPIC_API_KEY."""
+    from sis_mlops.assistant.factory import build_agent
+
+    def run() -> None:
+        config, settings = get_config(), get_settings()
+        agent = build_agent(config, settings, ProjectPaths(config))
+        result = agent.ask(question)
+        for call in result.tool_calls:
+            typer.echo(f"[herramienta] {call['tool']} {json.dumps(call['input'], ensure_ascii=False)}")
+        typer.echo(f"\n{result.answer}")
+
+    _guard(run)
+
+
 @app.command()
 def serve(host: str | None = None, port: int | None = None) -> None:
     """Levanta la API FastAPI."""

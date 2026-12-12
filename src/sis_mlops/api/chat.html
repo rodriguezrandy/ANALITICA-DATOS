@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asistente SIS</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b2430; --muted:#667085; --line:#e4e7ec; --accent:#0f6e56; --accent2:#e1f5ee; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --card:#1d2229; --ink:#e8ecf1; --muted:#9aa4b2; --line:#2c333c; --accent:#5dcaa5; --accent2:#12332a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 20px; border-bottom:1px solid var(--line); background:var(--card); }
+  h1 { margin:0; font-size:18px; font-weight:600; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+  main { max-width:860px; margin:0 auto; padding:16px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+  .chip { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 12px; font-size:13px; cursor:pointer; }
+  .chip:hover { border-color:var(--accent); }
+  .msg { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:0 0 12px; line-height:1.6; font-size:15px; }
+  .msg.user { background:var(--accent2); border-color:transparent; }
+  .tools { margin:8px 0 0; display:flex; gap:6px; flex-wrap:wrap; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:6px; background:var(--accent2); color:var(--accent); }
+  .err { color:#b42318; }
+  .chart { margin-top:12px; }
+  .bar { display:flex; align-items:center; gap:8px; font-size:12px; margin:3px 0; }
+  .bar span.l { width:150px; color:var(--muted); text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar .b { height:14px; background:var(--accent); border-radius:3px; min-width:2px; }
+  .bar span.v { color:var(--ink); }
+  form { display:flex; gap:8px; position:sticky; bottom:0; padding:12px 0; background:var(--bg); }
+  textarea { flex:1; resize:none; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:10px; padding:10px 12px; font:inherit; }
+  button.send { border:0; border-radius:10px; background:var(--accent); color:#fff; padding:0 18px; font:inherit; cursor:pointer; }
+  button.send:disabled { opacity:.5; cursor:wait; }
+  details { margin-top:10px; font-size:13px; color:var(--muted); }
+  input.key { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:5px 8px; font-size:13px; margin-left:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Asistente de decisión del SIS</h1>
+  <p>Pregunta por atenciones pasadas, pronósticos, reparto de profesionales o cómo funciona el modelo.
+     <input id="key" class="key" type="password" placeholder="API key (si el servicio la exige)" autocomplete="off"></p>
+</header>
+<main>
+  <div class="chips" id="chips"></div>
+  <div id="log"></div>
+  <form id="form">
+    <textarea id="q" rows="2" placeholder="Escribe tu pregunta y presiona Enter" required minlength="3"></textarea>
+    <button class="send" id="send" type="submit">Enviar</button>
+  </form>
+</main>
+<script>
+const EXAMPLES = [
+  "¿Cuántas atenciones hubo en Lima en 2019?",
+  "¿Cómo evolucionaron las atenciones por año en Piura?",
+  "¿Cuántas atenciones habrá en los próximos 3 meses en Cusco?",
+  "Reparte 40 profesionales entre Piura, Cusco y Loreto",
+  "¿Cómo se evalúa el modelo?"
+];
+const log = document.getElementById("log"), q = document.getElementById("q"), send = document.getElementById("send");
+const keyInput = document.getElementById("key");
+keyInput.value = sessionStorage.getItem("sis_key") || "";
+keyInput.addEventListener("change", () => sessionStorage.setItem("sis_key", keyInput.value));
+
+EXAMPLES.forEach(t => {
+  const b = document.createElement("button"); b.type = "button"; b.className = "chip"; b.textContent = t;
+  b.onclick = () => { q.value = t; ask(); };
+  document.getElementById("chips").appendChild(b);
+});
+
+function add(cls, text) {
+  const d = document.createElement("div"); d.className = "msg " + cls;
+  const p = document.createElement("div"); p.style.whiteSpace = "pre-wrap";
+  p.textContent = text; d.appendChild(p); log.appendChild(d); d.scrollIntoView({block: "end"}); return d;
+}
+function fmt(n) { return Number(n).toLocaleString("es-PE"); }
+
+function chart(rows, title, pct) {
+  const entries = Object.entries(rows).slice(0, 24);
+  if (entries.length < 2) return null;
+  const max = Math.max(...entries.map(e => Number(e[1]))) || 1;
+  const box = document.createElement("div"); box.className = "chart";
+  const h = document.createElement("div"); h.style.cssText = "font-size:13px;color:var(--muted);margin-bottom:4px"; h.textContent = title;
+  box.appendChild(h);
+  entries.forEach(([k, v]) => {
+    const r = document.createElement("div"); r.className = "bar";
+    const l = document.createElement("span"); l.className = "l"; l.textContent = k;
+    const b = document.createElement("span"); b.className = "b"; b.style.width = Math.max(2, 100 * v / max * 0.55) + "%";
+    const t = document.createElement("span"); t.className = "v"; t.textContent = fmt(v) + (pct && pct[k] != null ? "  ·  " + pct[k] + " %" : "");
+    r.append(l, b, t); box.appendChild(r);
+  });
+  return box;
+}
+
+function charts(results) {
+  const out = [];
+  results.forEach(r => {
+    const d = r.data || {};
+    if (r.tool === "consultar_historico" && d.filas) out.push(chart(d.filas, "Atenciones históricas por " + d.agrupado_por, d.participacion_pct));
+    if (r.tool === "pronosticar_atenciones" && d.total_por_mes) out.push(chart(d.total_por_mes, "Pronóstico de atenciones por mes"));
+    if (r.tool === "optimizar_asignacion" && d.por_region) {
+      const rows = {}; d.por_region.forEach(x => rows[x.region] = x.profesionales);
+      out.push(chart(rows, "Profesionales asignados por región"));
+    }
+  });
+  return out.filter(Boolean);
+}
+
+async function ask() {
+  const text = q.value.trim(); if (text.length < 3) return;
+  add("user", text); q.value = ""; send.disabled = true;
+  const wait = add("", "Consultando datos y modelo…");
+  try {
+    const headers = {"Content-Type": "application/json"};
+    if (keyInput.value) headers["X-API-Key"] = keyInput.value;
+    const res = await fetch("/agent/ask", {method: "POST", headers, body: JSON.stringify({question: text})});
+    const body = await res.json();
+    wait.remove();
+    if (!res.ok) { add("err", typeof body.detail === "string" ? body.detail : "Error " + res.status); return; }
+    const m = add("", body.answer);
+    charts(body.results || []).forEach(c => m.appendChild(c));
+    if (body.tools_used.length) {
+      const t = document.createElement("div"); t.className = "tools";
+      [...new Set(body.tools_used)].forEach(n => { const s = document.createElement("span"); s.className = "tag"; s.textContent = n; t.appendChild(s); });
+      m.appendChild(t);
+    }
+  } catch (e) { wait.remove(); add("err", "No se pudo conectar con el servicio: " + e.message); }
+  finally { send.disabled = false; q.focus(); }
+}
+document.getElementById("form").addEventListener("submit", e => { e.preventDefault(); ask(); });
+q.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } });
+</script>
+</body>
+</html>

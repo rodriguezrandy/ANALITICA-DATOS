@@ -37,6 +37,7 @@ from sis_mlops.training.trainer import ModelTrainer
 logger = get_logger(__name__)
 
 RAW_FILE = "atenciones_raw.parquet"
+CUBE_FILE = "atenciones_cubo.parquet"
 INTERIM_FILE = "atenciones_mensual.parquet"
 FEATURES_FILE = "features.parquet"
 ENGINEER_FILE = "feature_engineer.joblib"
@@ -144,8 +145,11 @@ class IngestStep(PipelineStep):
 
     def run(self, ctx: PipelineContext) -> None:
         repository = build_repository(ctx.config, ctx.settings, ctx.paths)
-        frame, report = DataIngestor(ctx.config, repository).run()
+        ingestor = DataIngestor(ctx.config, repository)
+        frame, report = ingestor.run()
         ctx.store.save_frame(frame, ctx.paths.raw / RAW_FILE)
+        if not ingestor.cube.empty:
+            ctx.store.save_frame(ingestor.cube, ctx.paths.raw / CUBE_FILE)
         report.save(ctx.report_dir("ingestion") / "ingestion_report.json")
         ctx.state["raw"] = frame
 

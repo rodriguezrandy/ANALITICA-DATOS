@@ -23,6 +23,7 @@ import pandas as pd
 
 from sis_mlops.constants import PERIOD_COLUMN
 from sis_mlops.data.minio_client import MinioStorage
+from sis_mlops.data.preprocessing import strip_accents
 from sis_mlops.exceptions import DataSourceError
 from sis_mlops.logging_config import get_logger
 from sis_mlops.settings import AppConfig, EnvSettings, ProjectPaths
@@ -30,6 +31,7 @@ from sis_mlops.settings import AppConfig, EnvSettings, ProjectPaths
 logger = get_logger(__name__)
 
 SUPPORTED_SUFFIXES = (".parquet", ".csv", ".zip")
+CUBE_ALIASES = {"desc_servicio": "servicio"}  # nombre amigable de la dimensión en el cubo
 
 
 def normalize_column_name(name: str) -> str:
@@ -145,6 +147,9 @@ class DataIngestor:
         cols = config.data.columns
         self.key_columns = [cols.year_column, cols.month_column, *cols.group_columns]
         self.needed = [*self.key_columns, cols.target_column]
+        self.cube_dims = list(config.data.ingestion.cube_dimensions)
+        self._cube_parts: dict[str, list[pd.DataFrame]] = {}
+        self.cube = pd.DataFrame()
 
     def run(self) -> tuple[pd.DataFrame, IngestionReport]:
         started = time.perf_counter()
@@ -158,6 +163,7 @@ class DataIngestor:
             path = self.repository.fetch(file)
             part, rows, columns = self._read_file(path)
             parts.append(part)
+            self._reduce_cube()
             report.files_read.append(file.name)
             report.rows_read += rows
             report.columns_found = columns
@@ -165,6 +171,7 @@ class DataIngestor:
             raise DataSourceError("La fuente no contiene archivos de datos")
         monthly = self._aggregate(pd.concat(parts, ignore_index=True))
         out = self._with_period(monthly)
+        self.cube = self._build_cube()
         report.rows_output = len(out)
         report.seconds = round(time.perf_counter() - started, 2)
         logger.info(
@@ -183,12 +190,15 @@ class DataIngestor:
         """Mapa nombre normalizado -> nombre original, solo de las columnas necesarias."""
         normalized = {normalize_column_name(c): c for c in available}
         missing = [c for c in self.needed if c not in normalized]
+        dims = [d for d in self.cube_dims if d in normalized]
+        for dim in sorted(set(self.cube_dims) - set(dims)):
+            logger.warning("Dimensión '%s' no existe en la fuente: se omite del cubo", dim)
         if missing:
             raise DataSourceError(
                 f"Faltan columnas {missing} en la fuente. Disponibles (normalizadas): {sorted(normalized)}. "
                 "Ejecute `python main.py inspect-source` para ver el esquema."
             )
-        return {c: normalized[c] for c in self.needed}
+        return {c: normalized[c] for c in [*self.needed, *dims]}
 
     def _read_parquet(self, path: Path) -> tuple[pd.DataFrame, int, list[str]]:
         import pyarrow.parquet as pq
@@ -198,7 +208,9 @@ class DataIngestor:
         frame = pd.read_parquet(path, columns=list(mapping.values()))
         frame.columns = [normalize_column_name(c) for c in frame.columns]
         rows = len(frame)
-        return self._aggregate(self._clean_chunk(frame)), rows, sorted(mapping)
+        cleaned = self._clean_chunk(frame)
+        self._collect_cube(cleaned)
+        return self._aggregate(cleaned), rows, sorted(mapping)
 
     def _read_csv(self, path: Path) -> tuple[pd.DataFrame, int, list[str]]:
         chunk_rows = self.config.data.ingestion.chunk_rows
@@ -216,17 +228,72 @@ class DataIngestor:
             for chunk in reader:
                 chunk.columns = [normalize_column_name(c) for c in chunk.columns]
                 rows += len(chunk)
-                parts.append(self._aggregate(self._clean_chunk(chunk)))
+                cleaned = self._clean_chunk(chunk)
+                self._collect_cube(cleaned)
+                parts.append(self._aggregate(cleaned))
         columns = sorted(mapping)
         return self._aggregate(pd.concat(parts, ignore_index=True)), rows, columns
 
     # -- utilidades ----------------------------------------------------------
     def _clean_chunk(self, chunk: pd.DataFrame) -> pd.DataFrame:
         cols = self.config.data.columns
-        out = chunk[self.needed].copy()
+        extra = [d for d in self.cube_dims if d in chunk.columns]
+        out = chunk[[*self.needed, *extra]].copy()
         out[cols.target_column] = pd.to_numeric(out[cols.target_column], errors="coerce")
-        for column in self.key_columns:
+        for column in [*self.key_columns, *extra]:
             out[column] = out[column].astype("string").str.strip()
+        return out
+
+    # -- cubo de dimensiones (análisis estadístico; no alimenta al modelo) ----------
+    def _collect_cube(self, cleaned: pd.DataFrame) -> None:
+        target = self.config.data.columns.target_column
+        for dim in self.cube_dims:
+            if dim not in cleaned.columns:
+                continue
+            keys = [*self.key_columns, dim]
+            part = cleaned.groupby(keys, dropna=False, observed=True, sort=False)[target].sum(min_count=1).reset_index()
+            self._cube_parts.setdefault(dim, []).append(part.rename(columns={dim: "valor"}))
+
+    def _reduce_cube(self) -> None:
+        """Tras cada archivo se colapsan los parciales para no acumular memoria."""
+        target = self.config.data.columns.target_column
+        keys = [*self.key_columns, "valor"]
+        for dim, parts in self._cube_parts.items():
+            merged = pd.concat(parts, ignore_index=True)
+            self._cube_parts[dim] = [
+                merged.groupby(keys, dropna=False, observed=True, sort=False)[target].sum().reset_index()
+            ]
+
+    def _normalize_text(self, series: pd.Series) -> pd.Series:
+        rules = self.config.preprocessing
+        text = (
+            series.astype("string").fillna("").str.strip().map(lambda v: strip_accents(v) if rules.strip_accents else v)
+        )
+        text = text.str.upper().str.replace(r"\s+", " ", regex=True)
+        return text.where(text != "", rules.unknown_label).astype("object")
+
+    def _build_cube(self) -> pd.DataFrame:
+        cols = self.config.data.columns
+        frames = []
+        for dim, parts in self._cube_parts.items():
+            merged = pd.concat(parts, ignore_index=True)
+            year = pd.to_numeric(merged[cols.year_column], errors="coerce")
+            month = pd.to_numeric(merged[cols.month_column], errors="coerce")
+            merged[PERIOD_COLUMN] = pd.to_datetime({"year": year, "month": month, "day": 1}, errors="coerce")
+            merged = merged.rename(columns={cols.target_column: cols.monthly_target}).dropna(subset=[PERIOD_COLUMN])
+            merged["dimension"] = CUBE_ALIASES.get(dim, dim)
+            frames.append(merged[[PERIOD_COLUMN, *cols.group_columns, "dimension", "valor", cols.monthly_target]])
+        if not frames:
+            return pd.DataFrame()
+        cube = pd.concat(frames, ignore_index=True)
+        for column in [*cols.group_columns, "valor"]:
+            cube[column] = self._normalize_text(cube[column])
+        for column, values in self.config.preprocessing.exclude_values.items():
+            if column in cube.columns and values:
+                cube = cube[~cube[column].isin([str(v).upper() for v in values])]
+        keys = [PERIOD_COLUMN, *cols.group_columns, "dimension", "valor"]
+        out = cube.groupby(keys, observed=True, sort=True)[cols.monthly_target].sum().reset_index()
+        logger.info("Cubo de dimensiones: %d filas, dimensiones %s", len(out), sorted(out["dimension"].unique()))
         return out
 
     def _aggregate(self, frame: pd.DataFrame) -> pd.DataFrame:

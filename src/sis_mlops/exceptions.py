@@ -30,6 +30,10 @@ class ModelNotFoundError(SisMlopsError):
     """No existe un modelo (champion) disponible."""
 
 
+class LLMUnavailableError(SisMlopsError):
+    """El proveedor del modelo de lenguaje no respondió (saturado, sin red o tiempo agotado)."""
+
+
 class PipelineError(SisMlopsError):
     """Falló una etapa del pipeline. Lleva la etapa y la excepción original."""
 
