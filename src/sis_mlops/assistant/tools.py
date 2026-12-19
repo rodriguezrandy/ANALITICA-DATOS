@@ -29,6 +29,11 @@ class ForecastService(Protocol):
 
 CUBE_DIMENSIONS = {"sexo", "grupo_edad", "servicio", "plan_seguro", "provincia"}
 ALL_GROUPINGS = {"anio", "mes", "mes_del_anio", "region", "nivel", *CUBE_DIMENSIONS}
+TABLE_ROWS = {"anio", "mes", "region", "nivel"}
+ROW_LABELS = {"anio": "año", "mes": "mes", "region": "región", "nivel": "nivel de establecimiento"}
+COLUMN_LABELS = {"grupo_edad": "grupo de edad", "plan_seguro": "plan de seguro"}
+TABLE_MAX_ROWS = 30
+TABLE_MAX_COLUMNS = 8
 
 
 def _norm(value: str) -> str:
@@ -84,6 +89,25 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "enum": sorted(ALL_GROUPINGS),
                     "description": "Dimensión del desglose. Defecto: anio. mes_del_anio devuelve el índice estacional.",
                 },
+            },
+        },
+    },
+    {
+        "name": "cuadro_estadistico",
+        "description": (
+            "Arma un CUADRO ESTADÍSTICO cruzado de atenciones históricas: filas por año, mes, región o nivel y "
+            "columnas por una dimensión del cubo (sexo, grupo_edad, servicio, plan_seguro o provincia), con totales "
+            "y porcentaje por fila. La pantalla lo muestra como tabla descargable. Úsala cuando pidan un cuadro, "
+            "una tabla o un cruce entre dos variables; para un solo desglose usa consultar_historico."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "filas": {"type": "string", "enum": sorted(TABLE_ROWS), "description": "Defecto: anio"},
+                "columnas": {"type": "string", "enum": sorted(CUBE_DIMENSIONS), "description": "Defecto: sexo"},
+                "regiones": {"type": "array", "items": {"type": "string"}},
+                "niveles": {"type": "array", "items": {"type": "string"}, "description": "0, I, II, III"},
+                "anio": {"type": "integer", "description": "Filtrar un año (opcional)"},
             },
         },
     },
@@ -233,6 +257,112 @@ class AssistantTools:
         )
         return out
 
+    def cuadro_estadistico(
+        self,
+        filas: str = "anio",
+        columnas: str = "sexo",
+        regiones: list[str] | None = None,
+        niveles: list[str] | None = None,
+        anio: int | None = None,
+    ) -> dict[str, Any]:
+        """Tabla cruzada filas x columnas (dimensión del cubo) con totales y porcentaje por fila."""
+        if filas not in TABLE_ROWS:
+            raise SisMlopsError(f"'filas' debe ser uno de {sorted(TABLE_ROWS)}")
+        if columnas not in CUBE_DIMENSIONS:
+            raise SisMlopsError(f"'columnas' debe ser una dimensión del cubo: {sorted(CUBE_DIMENSIONS)}")
+        if self.cube is None or self.cube.empty:
+            raise SisMlopsError("El cuadro requiere el cubo de análisis (data.ingestion.cube_dimensions)")
+        data = self.cube[self.cube["dimension"] == columnas]
+        if (r := resolve_names(regiones, self._known("region"))) is not None:
+            data = data[data["region"].isin(r)]
+        if (lv := resolve_names(niveles, self._known("nivel_eess"))) is not None:
+            data = data[data["nivel_eess"].isin(lv)]
+        if anio is not None:
+            data = data[data[PERIOD_COLUMN].dt.year == int(anio)]
+        if data.empty:
+            raise SisMlopsError("No hay datos para ese filtro (revise región, nivel o año)")
+
+        target, period = self.target_column, data[PERIOD_COLUMN]
+        keys = {
+            "anio": period.dt.year.astype(str),
+            "mes": period.dt.strftime("%Y-%m"),
+            "region": data["region"],
+            "nivel": data["nivel_eess"],
+        }[filas]
+        pivot = data.assign(_fila=keys).pivot_table(
+            index="_fila", columns="valor", values=target, aggfunc="sum", fill_value=0.0
+        )
+        order = pivot.sum().sort_values(ascending=False)
+        top = list(order.index[:TABLE_MAX_COLUMNS])
+        if len(order) > TABLE_MAX_COLUMNS:  # el resto se agrupa para que la tabla siga siendo legible
+            pivot["OTROS"] = pivot[list(order.index[TABLE_MAX_COLUMNS:])].sum(axis=1)
+            top.append("OTROS")
+        pivot = pivot[top]
+        pivot = (
+            pivot.sort_index()
+            if filas in {"anio", "mes"}
+            else pivot.loc[pivot.sum(axis=1).sort_values(ascending=False).index]
+        )
+        omitted = max(len(pivot) - TABLE_MAX_ROWS, 0)
+        pivot = pivot.head(TABLE_MAX_ROWS)
+
+        grand = float(data[target].sum())
+        rows = []
+        for label, values in pivot.iterrows():
+            total = float(values.sum())
+            rows.append(
+                {
+                    "etiqueta": str(label),
+                    "valores": {c: round(float(v)) for c, v in values.items()},
+                    "total": round(total),
+                    "pct_fila": {c: round(float(v / total * 100), 1) if total else 0.0 for c, v in values.items()},
+                }
+            )
+        col_totals = pivot.sum()
+        return {
+            "cuadro": {
+                "titulo": f"Atenciones por {ROW_LABELS[filas]} y {COLUMN_LABELS.get(columnas, columnas)}",
+                "filas_por": filas,
+                "columnas_por": columnas,
+                "columnas": top,
+                "filas": rows,
+                "total_columnas": {c: round(float(v)) for c, v in col_totals.items()},
+                "pct_columnas": {c: round(float(v / grand * 100), 1) if grand else 0.0 for c, v in col_totals.items()},
+                "total_general": round(grand),
+                "filas_omitidas": omitted,
+            },
+            "periodo_disponible": f"{period.min():%Y-%m} a {period.max():%Y-%m}",
+        }
+
+    def indicadores(self) -> dict[str, Any]:
+        """Resumen de contexto para mostrar antes de preguntar: totales, tendencia y composición."""
+        yearly = self.consultar_historico(agrupar_por="anio")
+        regions = self.consultar_historico(agrupar_por="region")
+        levels = self.consultar_historico(agrupar_por="nivel")
+        out: dict[str, Any] = {
+            "total": yearly["total"],
+            "periodo": yearly["periodo_disponible"],
+            "por_anio": yearly["filas"],
+            "variacion_anual_pct": yearly.get("variacion_anual_pct", {}),
+            "cagr_pct": yearly.get("cagr_pct"),
+            "cagr_entre": yearly.get("cagr_entre"),
+            "anios_incompletos": yearly.get("anios_con_meses_incompletos", {}),
+            "n_regiones": len(self._known("region")),
+            "n_series": int(self.service.history[SERIES_COLUMN].nunique())
+            if self.service.history is not None and SERIES_COLUMN in self.service.history.columns
+            else None,
+            "top_regiones": {k: regions["filas"][k] for k in list(regions["filas"])[:6]},
+            "participacion_regiones_pct": regions.get("participacion_pct", {}),
+            "concentracion_top3_regiones_pct": regions.get("concentracion_top3_pct"),
+            "niveles_pct": levels.get("participacion_pct", {}),
+        }
+        if self.cube is not None and not self.cube.empty:
+            for key, dim in (("sexo_pct", "sexo"), ("servicios_pct", "servicio"), ("edad_pct", "grupo_edad")):
+                if dim in set(self.cube["dimension"].unique()):
+                    share = self.consultar_historico(agrupar_por=dim).get("participacion_pct", {})
+                    out[key] = dict(list(share.items())[:6])
+        return out
+
     @staticmethod
     def _yearly_stats(by_year: pd.Series, period: pd.Series) -> dict[str, Any]:
         months = period.groupby(period.dt.year).nunique()
@@ -290,6 +420,7 @@ class AssistantTools:
         handlers = {
             "pronosticar_atenciones": self.pronosticar_atenciones,
             "consultar_historico": self.consultar_historico,
+            "cuadro_estadistico": self.cuadro_estadistico,
             "optimizar_asignacion": self.optimizar_asignacion,
             "buscar_documentos": self.buscar_documentos,
         }

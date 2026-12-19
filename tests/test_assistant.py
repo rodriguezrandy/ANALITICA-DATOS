@@ -285,14 +285,21 @@ def test_adaptador_agota_reintentos_y_falla_con_el_codigo():
         backend.complete("s", NEUTRAL[:1], [])
 
 
+class Block(SimpleNamespace):
+    """Imita un bloque del SDK de Anthropic (que es un modelo pydantic con ``model_dump``)."""
+
+    def model_dump(self, **_):
+        return dict(vars(self))
+
+
 def test_adaptador_anthropic_convierte_mensajes_y_respuesta():
     captured = {}
 
     def create(**kwargs):
         captured.update(kwargs)
         blocks = [
-            SimpleNamespace(type="text", text="ok"),
-            SimpleNamespace(type="tool_use", id="u1", name="t", input={"a": 1}),
+            Block(type="text", text="ok"),
+            Block(type="tool_use", id="u1", name="t", input={"a": 1}),
         ]
         return SimpleNamespace(content=blocks)
 
@@ -374,6 +381,49 @@ def test_historico_indice_estacional_detecta_diciembre(htools):
     assert sum(out["filas"].values()) == pytest.approx(1200, abs=0.5)  # el índice promedia 100
 
 
+def _cuadro(tools, **arguments):
+    return json.loads(tools.run("cuadro_estadistico", arguments))
+
+
+def test_cuadro_cruza_anio_por_sexo_con_totales_y_porcentaje_por_fila(htools):
+    out = _cuadro(htools, filas="anio", columnas="sexo")["cuadro"]
+    assert out["columnas"] == ["FEMENINO", "MASCULINO"]
+    fila_2020 = out["filas"][0]
+    # LIMA 13 000 + PIURA 6 500 = 19 500 en 2020, 60 % mujeres
+    assert fila_2020["etiqueta"] == "2020" and fila_2020["total"] == 19500
+    assert fila_2020["valores"] == {"FEMENINO": 11700, "MASCULINO": 7800}
+    assert fila_2020["pct_fila"] == {"FEMENINO": 60.0, "MASCULINO": 40.0}
+    assert out["total_general"] == sum(f["total"] for f in out["filas"])
+    assert out["pct_columnas"] == {"FEMENINO": 60.0, "MASCULINO": 40.0}
+
+
+def test_cuadro_respeta_filtros_y_ordena_regiones_por_total(htools):
+    out = _cuadro(htools, filas="region", columnas="sexo", anio=2020)["cuadro"]
+    assert [f["etiqueta"] for f in out["filas"]] == ["LIMA", "PIURA"]  # mayor a menor
+    assert out["filas"][0]["total"] == 13000
+    solo_lima = _cuadro(htools, filas="anio", regiones=["lima"])["cuadro"]
+    assert solo_lima["filas"][0]["total"] == 13000
+
+
+def test_cuadro_rechaza_dimensiones_invalidas_sin_caer(htools):
+    assert "error" in _cuadro(htools, columnas="region")  # las columnas salen del cubo
+    assert "error" in _cuadro(htools, filas="sexo")
+    assert "error" in _cuadro(htools, anio=1999)
+
+
+def test_cuadro_sin_cubo_explica_que_falta(htools):
+    htools.cube = None
+    assert "cubo" in _cuadro(htools)["error"]
+
+
+def test_indicadores_resumen_contexto_para_mostrar_antes_de_preguntar(htools):
+    out = htools.indicadores()
+    assert out["por_anio"] == {"2020": 19500, "2021": 20800, "2022": 22230}
+    assert out["total"] == 62530 and out["periodo"] == "2020-01 a 2022-12"
+    assert out["n_regiones"] == 2 and list(out["top_regiones"]) == ["LIMA", "PIURA"]
+    assert out["sexo_pct"] == {"FEMENINO": 60.0, "MASCULINO": 40.0}
+
+
 def test_historico_dimension_del_cubo_usa_la_participacion(htools):
     out = _call(htools, agrupar_por="sexo", anio=2020)
     assert out["participacion_pct"] == {"FEMENINO": 60.0, "MASCULINO": 40.0}
@@ -400,6 +450,7 @@ def test_historico_agrupacion_invalida_falla_con_mensaje(htools):
 # API: página de chat y respuesta estructurada del agente
 # ---------------------------------------------------------------------------
 class StubService:
+    paths = None
     loaded = False
     version = None
 
@@ -429,6 +480,13 @@ def test_api_sirve_la_pagina_de_chat_y_devuelve_resultados(htools, monkeypatch):
 
     page = client.get("/chat")
     assert page.status_code == 200 and "Asistente de decisión del SIS" in page.text
+
+    monkeypatch.setattr("sis_mlops.assistant.factory.build_tools", lambda *a, **k: htools)
+    overview = client.get("/data/overview")
+    assert overview.status_code == 200 and overview.json()["por_anio"]["2020"] == 19500
+
+    flow = client.get("/flow")
+    assert flow.status_code == 200 and 'id="v-chat"' in flow.text  # el visualizador trae el chat integrado
 
     body = client.post("/agent/ask", json={"question": "¿Cuántas atenciones por año?"}).json()
     assert body["answer"] == "Listo" and body["tools_used"] == ["consultar_historico"]
@@ -490,3 +548,108 @@ def test_api_responde_503_legible_si_el_llm_no_esta_disponible(htools, monkeypat
     client = TestClient(create_app(service=StubService(), settings=EnvSettings(_env_file=None, api_key=None)))
     response = client.post("/agent/ask", json={"question": "¿Cuántas atenciones hubo?"})
     assert response.status_code == 503 and "no está disponible" in response.json()["detail"]
+
+
+def test_respaldo_se_usa_solo_si_el_principal_no_esta_disponible():
+    from sis_mlops.assistant.llm import FallbackBackend
+    from sis_mlops.exceptions import LLMUnavailableError
+
+    class Primary:
+        def complete(self, system, messages, tools):
+            raise LLMUnavailableError("caído")
+
+    class Secondary:
+        def complete(self, system, messages, tools):
+            return LLMResponse("respaldo")
+
+    class Healthy:
+        def complete(self, system, messages, tools):
+            return LLMResponse("principal")
+
+    assert FallbackBackend(Primary(), Secondary()).complete("s", [], []).text == "respaldo"
+    assert FallbackBackend(Healthy(), Secondary()).complete("s", [], []).text == "principal"
+
+
+def test_un_error_de_cliente_no_se_reintenta_ni_va_al_respaldo():
+    from sis_mlops.assistant.llm import FallbackBackend
+
+    seen = {"n": 0}
+
+    def handler(request):
+        seen["n"] += 1
+        return httpx.Response(400, text="solicitud inválida")
+
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    backend = OpenAICompatBackend("http://x/v1", None, "m", 10, http, retries=3, backoff_seconds=0)
+    with pytest.raises(SisMlopsError, match="400"):
+        FallbackBackend(backend, backend).complete("s", [{"role": "user", "content": "hi"}], [])
+    assert seen["n"] == 1  # 4xx distintos de 429 son errores del llamador: reintentar no los arregla
+
+
+def test_anthropic_conserva_el_razonamiento_entre_llamadas_y_pide_esfuerzo_bajo():
+    sent = []
+
+    def create(**kwargs):
+        sent.append(kwargs)
+        if len(sent) == 1:
+            return SimpleNamespace(
+                content=[
+                    Block(type="thinking", thinking="", signature="firma-opaca"),
+                    Block(type="tool_use", id="u1", name="consultar_historico", input={}),
+                ]
+            )
+        return SimpleNamespace(content=[Block(type="text", text="listo")])
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    backend = AnthropicBackend(None, "claude-sonnet-5-5", 4096, client=client, effort="low")
+
+    first = backend.complete("sis", [{"role": "user", "content": "hola"}], [])
+    history = [
+        {"role": "user", "content": "hola"},
+        {"role": "assistant", "text": first.text, "raw": first.raw, "tool_calls": []},
+        {"role": "tool", "results": [{"id": "u1", "content": "{}"}]},
+    ]
+    backend.complete("sis", history, [])
+
+    assert sent[0]["output_config"] == {"effort": "low"} and sent[0]["max_tokens"] == 4096
+    replayed = sent[1]["messages"][1]["content"]
+    assert replayed[0] == {"type": "thinking", "thinking": "", "signature": "firma-opaca"}  # sin editar
+    assert replayed[1]["type"] == "tool_use"
+
+
+def test_anthropic_sin_esfuerzo_configurado_no_envia_output_config():
+    sent = {}
+
+    def create(**kwargs):
+        sent.update(kwargs)
+        return SimpleNamespace(content=[Block(type="text", text="ok")])
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    AnthropicBackend(None, "m", 100, client=client).complete("s", [{"role": "user", "content": "x"}], [])
+    assert "output_config" not in sent
+
+
+def test_anthropic_distingue_saturacion_de_error_del_llamador():
+    import anthropic
+    import httpx2
+
+    from sis_mlops.exceptions import LLMUnavailableError
+
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+
+    def raising(exc):
+        def create(**_):
+            raise exc
+
+        return AnthropicBackend(None, "m", 100, client=SimpleNamespace(messages=SimpleNamespace(create=create)))
+
+    msgs = [{"role": "user", "content": "x"}]
+    with pytest.raises(LLMUnavailableError):
+        raising(anthropic.APIConnectionError(request=request)).complete("s", msgs, [])
+    overloaded = httpx2.Response(429, request=request)
+    with pytest.raises(LLMUnavailableError):
+        raising(anthropic.RateLimitError("límite", response=overloaded, body=None)).complete("s", msgs, [])
+    bad = httpx2.Response(400, request=request)
+    with pytest.raises(SisMlopsError, match="400") as info:
+        raising(anthropic.BadRequestError("mal pedido", response=bad, body=None)).complete("s", msgs, [])
+    assert not isinstance(info.value, LLMUnavailableError)  # un 400 no se reintenta ni va al respaldo

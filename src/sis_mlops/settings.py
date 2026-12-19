@@ -180,7 +180,20 @@ class AssistantConfig(_StrictModel):
     provider: Literal["anthropic", "openai_compatible"] = "anthropic"
     base_url: str | None = Field(default=None, description="Solo para openai_compatible (Groq, Gemini, Ollama...)")
     model: str = "claude-sonnet-5-5"
-    max_tokens: int = Field(default=1500, ge=256)
+    max_tokens: int = Field(default=4096, ge=256)  # con Claude, el razonamiento cuenta dentro de este tope
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = Field(
+        default="low", description="Solo Claude: esfuerzo de razonamiento. 'low' = más rápido y barato; null = omitir"
+    )
+    request_timeout_seconds: float = Field(default=20.0, gt=0, description="Tiempo máximo por llamada al LLM")
+    retries: int = Field(default=2, ge=0, le=6, description="Reintentos ante saturación o timeout")
+    backoff_seconds: float = Field(default=2.0, ge=0, description="Espera inicial entre reintentos (se duplica)")
+    fallback_model: str | None = Field(
+        default=None, description="Modelo de respaldo (mismo proveedor) si el principal cae"
+    )
+    cache_ttl_seconds: int = Field(
+        default=600, ge=0, description="Respuestas repetidas se sirven de caché; 0 = sin caché"
+    )
+    audit_enabled: bool = True
     max_tool_rounds: int = Field(default=6, ge=1, le=15)
     productivity_per_professional: float = Field(default=600.0, gt=0, description="Atenciones/mes por profesional")
     level_weights: dict[str, float] = Field(default_factory=lambda: {"0": 1.0, "I": 1.5, "II": 1.2, "III": 1.0})

@@ -1,0 +1,1142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orquestación SIS MLOps: del push al agente</title>
+<style>
+/* VOICE: sala de control técnica, igual que el ejemplo GeoInvierte del profesor.
+   IDEA: plano de orquestación vivo; cada flujo recorre la arquitectura real que está desplegada.
+   PICTURE: escenario SVG 16:9 animado, listo para grabar en video (modo captura).
+   COLOUR/TYPE: fondo azul noche, un color por capa; fuentes del sistema (sin dependencias de red).
+   LAYOUT: controles arriba, escenario, y debajo detalle del componente + tabla de estado. */
+:root{
+  color-scheme:dark;
+  --bg:#0a1020;--panel:#0e172c;--panel-2:#131e38;--line:#1f2c48;--line-2:#2c3d61;
+  --fg:#e6edf9;--muted:#93a3c2;--faint:#5d6d8e;
+  --user:#5aa7ff;--app:#43d39b;--portal:#19c6d4;--gis:#f2b441;--data:#b99bff;--oracle:#f0543f;--etl:#e874ad;--ext:#ff8063;--off:#5d6d8e;--warn:#f2b441;
+  --ok:#43d39b;--bad:#ff5c74;
+  --font-ui:"IBM Plex Sans","Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-cond:"IBM Plex Sans Condensed","Arial Narrow","Segoe UI",sans-serif;
+  --font-mono:"IBM Plex Mono",Consolas,"Courier New",monospace;
+}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font-ui);font-size:15px;line-height:1.55;overflow-x:clip}
+.wrap{max-width:1480px;margin:0 auto;padding-block:28px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:18px}
+.eyebrow{font:500 12px var(--font-mono);color:var(--portal);margin:0 0 6px}
+h1{font:600 clamp(24px,3.2vw,34px)/1.15 var(--font-ui);margin:0;text-wrap:balance}
+.lede{color:var(--muted);max-width:80ch;margin:8px 0 0}
+.controls{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.group-label{font:500 11px var(--font-mono);color:var(--faint);margin-right:4px}
+button{font:500 13px var(--font-cond);color:var(--fg);background:var(--panel-2);border:1px solid var(--line-2);border-radius:8px;padding:8px 12px;min-height:36px;cursor:pointer}
+button:hover{border-color:var(--portal)}
+button:focus-visible{outline:2px solid var(--portal);outline-offset:2px}
+button[aria-pressed="true"]{background:var(--portal);color:var(--bg);border-color:var(--portal)}
+.stage{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--bg)}
+.stage svg{display:block;width:100%;min-width:980px;height:auto}
+.below{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:18px}
+@media (max-width:860px){.below{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card h2{font:600 13px var(--font-mono);color:var(--faint);margin:0 0 10px}
+#d-title{font:600 20px var(--font-ui);margin:0 0 6px;display:flex;align-items:center;gap:10px}
+#d-title i{width:10px;height:10px;border-radius:50%;background:var(--c,var(--portal));display:inline-block;flex:none}
+#d-body{margin:0;max-width:70ch}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.tags span{font:500 12px var(--font-mono);color:var(--muted);border:1px solid var(--line-2);border-radius:6px;padding:2px 8px}
+.hint{color:var(--faint);font-size:13px;margin:12px 0 0}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:500 11px var(--font-mono);color:var(--faint)}
+.st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font:500 12.5px var(--font-cond)}
+.st i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.note{color:var(--faint);font-size:12.5px;margin:10px 0 0}
+.exit-capture{display:none}
+body.capture{overflow:hidden}
+body.capture .wrap>*:not(.stage){display:none}
+body.capture .stage{position:fixed;inset:0;z-index:20;border:0;border-radius:0;overflow:hidden}
+body.capture .stage svg{width:100vw;height:100vh;min-width:0}
+body.capture .exit-capture{display:block;position:fixed;z-index:30;top:calc(10px + env(safe-area-inset-top,0px));right:calc(10px + env(safe-area-inset-right,0px));opacity:.12}
+body.capture .exit-capture:hover,body.capture .exit-capture:focus-visible{opacity:1}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--faint)}}
+
+/* --- SVG --- */
+.bgdot{fill:var(--line)}
+.t-h1{font:600 25px var(--font-ui);fill:var(--fg)}
+.t-h2{font:400 13.5px var(--font-ui);fill:var(--muted)}
+.t-title{font:600 14px var(--font-cond);fill:var(--fg)}
+.t-sub{font:400 11.5px var(--font-cond);fill:var(--muted)}
+.t-mono{font:500 10.5px var(--font-mono);fill:var(--muted)}
+.t-tiny{font:500 9.5px var(--font-mono);fill:var(--faint);letter-spacing:.04em}
+.t-lbl{font:500 10.5px var(--font-mono);fill:var(--muted)}
+.t-mid{text-anchor:middle}.t-end{text-anchor:end}
+.t-scn{font:500 13px var(--font-mono);fill:var(--fg)}
+.tag rect{fill:none;stroke:var(--warn)}.tag text{font:600 10px var(--font-mono);fill:var(--warn);letter-spacing:.08em}
+.leg text{font:400 11.5px var(--font-cond);fill:var(--muted)}
+.band{fill:var(--panel);stroke:var(--portal);stroke-opacity:.35;stroke-width:1.2}
+.chip rect{fill:var(--panel-2);stroke:var(--line-2);stroke-width:1.2;transition:stroke .3s}
+.chip .sd{fill:var(--faint);transition:fill .3s}
+.chip.run rect{stroke:var(--portal)}
+.chip.run .sd{fill:var(--portal);animation:blink .7s ease-in-out infinite alternate}
+.chip.ok rect{stroke:var(--ok);stroke-opacity:.7}.chip.ok .sd{fill:var(--ok)}
+@keyframes blink{from{opacity:1}to{opacity:.25}}
+.arrowhead{fill:var(--line-2)}
+.chiparrow{stroke:var(--line-2);stroke-width:1.2}
+.zone{fill:none;stroke:var(--z);stroke-opacity:.45;stroke-width:1.2;stroke-dasharray:5 5}
+.zone-t{font:600 10px var(--font-mono);fill:var(--z);letter-spacing:.05em}
+.edge{fill:none;stroke:var(--line-2);stroke-width:1.5}
+.flow{fill:none;stroke:var(--c);stroke-width:1.8;stroke-dasharray:3 9;animation:dash .9s linear infinite;opacity:0}
+@keyframes dash{to{stroke-dashoffset:-12}}
+.paused .flow,.paused .chip.run .sd{animation-play-state:paused}
+.node{cursor:pointer;transition:opacity .5s}
+.node .box{fill:var(--panel-2);stroke:var(--line-2);stroke-width:1.2;transition:stroke .2s}
+.node .dot{fill:var(--c)}
+.node .halo{fill:none;stroke:var(--c);stroke-width:2.2;opacity:0}
+.node:hover .box,.node:focus-visible .box,.node.sel .box{stroke:var(--c);stroke-width:1.8}
+.node:focus{outline:none}
+.node.dim{opacity:.35}
+.pv{font:600 9px var(--font-mono);fill:var(--warn)}
+.mini{fill:var(--bg);stroke:var(--line-2)}
+.kpi-box{fill:var(--panel);stroke:var(--line-2);stroke-width:1.2}
+.kv{font:500 12px var(--font-mono);fill:var(--fg);text-anchor:end}
+.kv.ok{fill:var(--ok)}.kv.bad{fill:var(--bad)}.kv.run{fill:var(--portal)}
+.kl{font:400 12px var(--font-cond);fill:var(--muted)}
+.krule{stroke:var(--line);stroke-width:1}
+.p-head{stroke:none}
+@media (prefers-reduced-motion:reduce){.flow,.chip.run .sd{animation:none}}
+
+
+/* --- vista Chat con el agente --- */
+.cstat{display:inline-flex;align-items:center;gap:8px;font:500 12.5px var(--font-mono);color:var(--muted)}
+.cstat i{width:9px;height:9px;border-radius:50%;background:var(--off);display:inline-block}
+.cstat.on i{background:var(--ok)}.cstat.off i{background:var(--warn)}
+.trace{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0 12px}
+.trace .tn{font:500 12px var(--font-mono);border:1px solid var(--line-2);border-radius:8px;padding:5px 10px;color:var(--faint);background:var(--panel-2)}
+.trace .tn.act{color:var(--bg);background:var(--portal);border-color:var(--portal)}
+.trace .tn.done{color:var(--ok);border-color:var(--ok)}
+.trace .tn.fail{color:var(--bad);border-color:var(--bad)}
+.trace .ar{color:var(--faint);font:500 12px var(--font-mono)}
+.clog{display:flex;flex-direction:column;gap:10px;min-height:220px;max-height:520px;overflow-y:auto;padding:4px 2px 8px}
+.cm{border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--panel-2);white-space:pre-wrap;overflow-wrap:anywhere}
+.cm.me{align-self:flex-end;background:var(--portal);color:var(--bg);border-color:var(--portal);max-width:85%}
+.cm.err{border-color:var(--bad);color:var(--bad)}
+.cm.off{border-style:dashed}
+.cm .tg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cm .tg span{font:500 11.5px var(--font-mono);color:var(--muted);border:1px solid var(--line-2);border-radius:6px;padding:1px 8px}
+.cbar{display:grid;grid-template-columns:minmax(80px,170px) minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12.5px;margin:3px 0}
+.cbar b{display:block;height:10px;border-radius:5px;background:var(--portal)}
+.cbar span:last-child{font:500 12px var(--font-mono);color:var(--muted)}
+.cform{display:flex;gap:8px;margin-top:6px}
+.cform textarea{flex:1;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:8px 10px;min-height:44px;resize:vertical}
+.cchips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.ckey{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:12.5px;color:var(--faint)}
+.ckey input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line-2);border-radius:6px;padding:4px 8px;width:220px}
+
+
+/* --- vistas Gobierno, Pruebas y Exposición --- */
+.pill{display:inline-block;font:500 11.5px var(--font-mono);border:1px solid var(--line-2);border-radius:999px;padding:2px 10px;color:var(--muted)}
+.chain{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:6px 0 4px}
+.chain .lk{background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;padding:8px 12px;min-width:0;flex:1 1 150px}
+.chain .lk small{display:block;font:500 11px var(--font-mono);color:var(--faint)}
+.chain .lk strong{font:600 16px var(--font-ui)}
+.chain .ar{align-self:center;color:var(--faint);font:500 14px var(--font-mono)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:1000px){.two{grid-template-columns:minmax(0,1fr)}}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:10px;margin-bottom:6px}
+.gap{border-left:3px solid var(--warn);padding:4px 0 4px 12px;margin:8px 0;color:var(--muted);font-size:14px}
+.gap b{color:var(--fg)}
+.tl{display:flex;gap:3px;margin:8px 0 14px;flex-wrap:nowrap}
+.tl button{flex:var(--w) 1 0;min-width:0;padding:8px 4px;text-align:center;line-height:1.2;border-radius:8px;font-size:12px}
+.tl button small{display:block;font:500 10.5px var(--font-mono);opacity:.8}
+.seg{display:grid;gap:10px}
+.seg h3{font:600 18px var(--font-ui);margin:0}
+.seg .row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;font-size:14px}
+.seg .row b{font:500 11px var(--font-mono);color:var(--faint);padding-top:3px}
+@media(max-width:1000px){.tl{flex-wrap:wrap}.tl button{flex:1 1 130px}}
+@media(max-width:700px){.seg .row{grid-template-columns:minmax(0,1fr);gap:2px}}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:18px}
+.cols ul{margin:6px 0 0;padding-left:18px;font-size:14px}.cols li{margin:5px 0}
+.gl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:10px}
+.gl div{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13.5px;color:var(--muted)}
+.gl b{display:block;color:var(--fg);font:600 14px var(--font-ui);margin-bottom:2px}
+
+
+.cm .tbl{white-space:normal;margin-top:10px}
+.cm table{font-size:12.5px}
+.cm td.n,.cm th.n{text-align:right;font-variant-numeric:tabular-nums}
+.cm td small{color:var(--faint);margin-left:4px}
+.cm tfoot td{font-weight:600;border-top:2px solid var(--line-2)}
+.tact{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.tact button{min-height:30px;padding:4px 10px;font-size:12px}
+.mini2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:10px;margin-top:12px}
+.mini2 div{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px}
+.mini2 b{display:block;font:500 11px var(--font-mono);color:var(--faint);margin-bottom:3px}
+.mini2 p{margin:2px 0;color:var(--muted)}
+
+/* --- vistas Medallón y Entrenamiento --- */
+.view{display:none;gap:18px}
+body[data-view="medal"] #v-medal,body[data-view="train"] #v-train,body[data-view="chat"] #v-chat,body[data-view="gov"] #v-gov,body[data-view="test"] #v-test,body[data-view="plan"] #v-plan{display:grid}
+body[data-view="medal"] .only-arch,body[data-view="train"] .only-arch,body[data-view="chat"] .only-arch,body[data-view="gov"] .only-arch,body[data-view="test"] .only-arch,body[data-view="plan"] .only-arch{display:none!important}
+.lede2{color:var(--muted);max-width:90ch;margin:0 0 14px}
+.lanes{display:grid;grid-template-columns:minmax(0,1fr) 112px minmax(0,1fr) 112px minmax(0,1fr);align-items:stretch}
+@media (max-width:1000px){.lanes{grid-template-columns:minmax(0,1fr)}.conn{padding:8px 0}.conn svg{transform:rotate(90deg);height:34px;width:60px}}
+.lane{background:var(--panel-2);border:1px solid var(--line-2);border-top:3px solid var(--c);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.lane .badge{font:600 11px var(--font-mono);color:var(--c);letter-spacing:.08em}
+.lane h3{font:600 17px var(--font-ui);margin:0}
+.lane .where{font:500 12px var(--font-mono);color:var(--muted);overflow-wrap:anywhere}
+.lane ul{margin:6px 0 0;padding-left:18px;font-size:14px}
+.lane li{margin:5px 0}
+.conn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center}
+.conn svg{width:100%;height:28px;overflow:visible}
+.conn span{font:500 11px var(--font-mono);color:var(--muted)}
+.cflow{fill:none;stroke:var(--portal);stroke-width:2;stroke-dasharray:4 8;animation:dash .9s linear infinite}
+.cons{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:8px}
+.cons span{font:500 12px var(--font-cond);border:1px solid var(--line-2);border-radius:999px;padding:3px 10px;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.tile small{display:block;font:500 11px var(--font-mono);color:var(--faint)}
+.tile strong{font:600 22px var(--font-ui)}
+.tile.hi strong{color:var(--ok)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:1000px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.chart{width:100%;height:auto;display:block}
+.ax{stroke:var(--line-2);stroke-width:1}
+.gr{stroke:var(--line);stroke-width:1}
+.tk{font:400 11px var(--font-mono);fill:var(--faint)}
+.tk.m{text-anchor:middle}.tk.e{text-anchor:end}
+.tl{font:500 12px var(--font-cond);fill:var(--fg)}
+.cl-train{fill:none;stroke:var(--user);stroke-width:2}
+.cl-val{fill:none;stroke:var(--gis);stroke-width:2.2}
+.cl-real{fill:none;stroke:var(--fg);stroke-width:2.4}
+.cl-model{fill:none;stroke:var(--portal);stroke-width:2.4}
+.cl-naive{fill:none;stroke:var(--faint);stroke-width:2;stroke-dasharray:5 4}
+.bestline{stroke:var(--ok);stroke-width:1.5;stroke-dasharray:4 4}
+.bar{fill:var(--portal)}
+.ctl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:8px}
+.reading{font:500 12.5px var(--font-mono);color:var(--muted)}
+.reading b{color:var(--fg);font-weight:500}
+@media (prefers-reduced-motion:reduce){.cflow{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <p class="eyebrow">Maestría · Machine Learning · Proyecto final · SIS MLOps</p>
+    <h1>De un push de código a un agente que responde: orquestación de punta a punta</h1>
+    <p class="lede">Un desarrollador sube código desde VS Code. La integración continua lo valida y, si pasa, lo despliega por SSH en la VPS. Allí un contenedor entrena con los datos de MinIO, el registro decide qué modelo se queda como champion y la API lo sirve. Encima, un agente con RAG usa un modelo de lenguaje para decidir qué herramienta consultar. Todo el flujo es automático y queda auditado.</p>
+  </header>
+
+  <div class="controls" aria-label="Controles de la animación">
+    <div class="group"><span class="group-label">Vista</span>
+      <button type="button" data-view-btn="arch" aria-pressed="true">Arquitectura</button>
+      <button type="button" data-view-btn="medal" aria-pressed="false">Capas medallón</button>
+      <button type="button" data-view-btn="train" aria-pressed="false">Entrenamiento</button>
+      <button type="button" data-view-btn="gov" aria-pressed="false">Gobierno de datos</button>
+      <button type="button" data-view-btn="test" aria-pressed="false">Pruebas integrales</button>
+      <button type="button" data-view-btn="chat" aria-pressed="false">Chat con el agente</button>
+      <button type="button" data-view-btn="plan" aria-pressed="false">Exposición 15 min</button>
+    </div>
+    <div class="group only-arch">
+      <button id="btn-play" type="button">Pausar</button>
+      <span class="group-label">Velocidad</span>
+      <button type="button" data-speed="0.5" aria-pressed="false">0,5×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+      <button type="button" data-speed="2" aria-pressed="false">2×</button>
+    </div>
+    <div class="group only-arch" id="sc-group"><span class="group-label">Flujo simulado</span></div>
+    <div class="group only-arch"><button id="btn-capture" type="button">Modo captura 16:9</button></div>
+  </div>
+
+  <div class="stage only-arch" id="stage">
+    <svg id="arch" viewBox="0 0 1600 890" preserveAspectRatio="xMidYMid meet" role="group" aria-label="Diagrama animado de la orquestación de SIS MLOps">
+      <defs>
+        <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" class="bgdot"/></pattern>
+        <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="4"/></filter>
+        <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" class="arrowhead"/></marker>
+      </defs>
+      <rect x="0" y="0" width="1600" height="890" fill="url(#dots)" opacity=".55"/>
+      <g id="L-head"></g><g id="L-zone"></g><g id="L-edges"></g><g id="L-flow"></g><g id="L-nodes"></g><g id="L-parts" filter="url(#glow)"></g>
+    </svg>
+    <button class="exit-capture" id="btn-exit" type="button">Salir (Esc)</button>
+  </div>
+
+  <div class="below only-arch">
+    <section class="card" aria-live="polite">
+      <h2>Detalle del componente</h2>
+      <h3 id="d-title"><i></i><span></span></h3>
+      <p id="d-body"></p>
+      <div class="tags" id="d-tags"></div>
+      <p class="hint">Haz clic en cualquier bloque del diagrama para ver qué hace y qué datos reales tiene.</p>
+    </section>
+    <section class="card">
+      <h2>Estado de cada componente</h2>
+      <div class="tbl">
+        <table class="stack">
+          <thead><tr><th>Componente</th><th>Estado</th><th>Observación</th></tr></thead>
+          <tbody id="val-body"></tbody>
+        </table>
+      </div>
+      <p class="note">Verde: implementado y probado. Ámbar: implementado con una limitación o por confirmar. Los flujos animados son una simulación visual y no están conectados a la VPS; las cifras de modelo y despliegue corresponden a la última corrida real.</p>
+    </section>
+  </div>
+
+  <section class="view" id="v-medal" aria-label="Capas medallón">
+    <div class="card">
+      <h2>Arquitectura medallón: cómo se refinan los datos</h2>
+      <p class="lede2">Los datos pasan de crudos a confiables y de ahí a listos para usar. Cada capa solo lee de la anterior, y el agente nunca toca los zips originales. Las cifras son de la última corrida real en la VPS (14 zips, 2017-2025).</p>
+      <div class="lanes">
+        <article class="lane" style="--c:#d08c4a">
+          <span class="badge">BRONCE · DATO CRUDO</span>
+          <h3>Tal como llega de la fuente</h3>
+          <span class="where">MinIO · bucket brayan · Clase_28_11/</span>
+          <ul>
+            <li><b>14 archivos zip</b> OPENDATA_DS_01 de atenciones del SIS, de 2017 a 2025 (~1,5 GB comprimidos)</li>
+            <li><b>74 581 049 filas</b> leídas de los CSV</li>
+            <li>No se modifican nunca: es la fuente de verdad</li>
+            <li>Se leen por bloques de 500 000 filas porque no caben en memoria</li>
+          </ul>
+        </article>
+        <div class="conn"><svg viewBox="0 0 100 28" aria-hidden="true"><path class="cflow" d="M2 14H88"/><path d="M86 8L98 14L86 20" fill="none" stroke="var(--portal)" stroke-width="2"/></svg><span>ingest<br>agrega por mes<br><b>787 s</b></span></div>
+        <article class="lane" style="--c:#b8c4d9">
+          <span class="badge">PLATA · LIMPIO Y VALIDADO</span>
+          <h3>Serie mensual confiable</h3>
+          <span class="where">datasets/raw (agregado) → datasets/interim (limpio)</span>
+          <ul>
+            <li><b>7 051 filas</b>: mes × región × nivel de establecimiento</li>
+            <li><b>11 reglas de validación</b>; si una falla, el pipeline se detiene</li>
+            <li>Tras la limpieza: <b>7 437 filas · 75 series</b></li>
+            <li>386 meses vacíos puestos en 0, 70 picos recortados, tildes unificadas (ÁNCASH = ANCASH)</li>
+          </ul>
+        </article>
+        <div class="conn"><svg viewBox="0 0 100 28" aria-hidden="true"><path class="cflow" d="M2 14H88"/><path d="M86 8L98 14L86 20" fill="none" stroke="var(--portal)" stroke-width="2"/></svg><span>features<br>rezagos y<br>medias móviles</span></div>
+        <article class="lane" style="--c:#f2b441">
+          <span class="badge">ORO · LISTO PARA CONSUMIR</span>
+          <h3>Lo que usan la API y el agente</h3>
+          <span class="where">datasets/processed · models/registry · reports</span>
+          <ul>
+            <li>Tabla de variables: <b>6 537 filas × 20</b></li>
+            <li>Modelo <b>champion v4</b> (WAPE 0,0526) y su historial</li>
+            <li>Pronósticos a 3 meses y <b>cubo de dimensiones</b> (sexo, edad, servicio, plan, provincia)</li>
+            <li>Informes de cada etapa y auditoría de consultas</li>
+          </ul>
+          <div class="cons"><span>API /predict</span><span>Agente en /chat</span><span>Centro de control /ops</span></div>
+        </article>
+      </div>
+      <p class="note">Aclaración sobre nombres: las carpetas del proyecto se llaman raw, interim y processed, y <b>datasets/raw ya contiene datos agregados</b>, así que no es la capa bronce. El bronce real son los zips en MinIO. No hace falta mover carpetas: esta vista fija la correspondencia.</p>
+    </div>
+  </section>
+
+  <section class="view" id="v-train" aria-label="Cómo entrena el modelo">
+    <div class="card">
+      <h2>Cómo entrena el modelo · última corrida real en la VPS</h2>
+      <p class="lede2">XGBoost aprende a predecir las atenciones del mes siguiente de cada serie (región × nivel de establecimiento) a partir de sus meses anteriores. Entrena con el pasado, se detiene cuando deja de mejorar en un tramo de validación y se examina con los últimos 6 meses, que nunca vio.</p>
+      <div class="tiles" id="tr-tiles"></div>
+    </div>
+    <div class="card">
+      <h2>1 · Partición temporal: el futuro nunca se mezcla con el pasado</h2>
+      <svg id="tr-split" class="chart" role="img" aria-label="Partición temporal de entrenamiento, validación y prueba"></svg>
+      <p class="note" id="tr-split-note"></p>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>2 · Curva de entrenamiento (se va dibujando)</h2>
+        <svg id="tr-curve" class="chart" role="img" aria-label="Error de entrenamiento y de validación por árbol"></svg>
+        <div class="ctl"><button id="tr-play" type="button">Reproducir</button><span class="reading" id="tr-read"></span></div>
+        <p class="note" id="tr-curve-note"></p>
+      </div>
+      <div class="card">
+        <h2>3 · En qué variables se apoya</h2>
+        <svg id="tr-imp" class="chart" role="img" aria-label="Importancia de las variables"></svg>
+        <p class="note" id="tr-imp-note"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>4 · El examen: real vs predicho en jul-dic 2025 (meses que no vio)</h2>
+      <div class="group" id="tr-sers"></div>
+      <svg id="tr-pred" class="chart" role="img" aria-label="Atenciones reales, predichas y del baseline"></svg>
+      <p class="note" id="tr-pred-note"></p>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>5 · Parámetros con los que entrenó</h2>
+        <div class="tbl"><table><thead><tr><th>Parámetro</th><th>Valor</th></tr></thead><tbody id="tr-params"></tbody></table></div>
+        <p class="note">Son parámetros <b>fijos</b> (config/hyperparameters.yaml). La búsqueda con Optuna existe (<code>python main.py pipeline --optimize</code>, 30 pruebas) pero el despliegue no la activa.</p>
+      </div>
+      <div class="card">
+        <h2>6 · Decisión del registro champion / challenger</h2>
+        <div class="tbl"><table><thead><tr><th>Versión</th><th>Datos</th><th>WAPE</th><th>Decisión</th></tr></thead><tbody>
+          <tr><td>v1</td><td>8 zips</td><td>0,0671</td><td>archivada</td></tr>
+          <tr><td>v2</td><td>8 zips</td><td>0,0671</td><td>rechazada: no mejora</td></tr>
+          <tr><td>v3</td><td>8 zips</td><td>0,0671</td><td>rechazada: no mejora</td></tr>
+          <tr><td><b>v4</b></td><td>14 zips</td><td><b>0,0526</b></td><td style="color:var(--ok)"><b>champion</b></td></tr>
+        </tbody></table></div>
+        <p class="note">Un challenger solo reemplaza al champion si baja el WAPE. Ojo: la regla compara el número sin mirar si los datos cambiaron, por eso conviene no entrenar con otra ventana contra el mismo registro.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="v-chat" aria-label="Chat con el agente">
+    <div class="card" id="c-ind-card">
+      <h2>Indicadores de contexto · mira los datos antes de preguntar</h2>
+      <div class="kpis" id="c-kpis"></div>
+      <div class="two">
+        <div><div id="c-ind-year"></div></div>
+        <div><div id="c-ind-reg"></div></div>
+      </div>
+      <div class="mini2" id="c-ind-more"></div>
+      <p class="note" id="c-ind-note">Cargando indicadores…</p>
+    </div>
+    <div class="card">
+      <h2>Pregunta al agente · mismo flujo que verás en producción</h2>
+      <p class="lede2">El agente decide qué herramienta usar: consulta el histórico (cubo de dimensiones), llama al modelo champion para pronosticar, optimiza la asignación de personal o busca en los documentos (RAG). Abajo se enciende cada etapa mientras responde.</p>
+      <p><span class="cstat" id="c-stat"><i></i><span id="c-stat-t">Comprobando conexión…</span></span></p>
+      <div class="trace" id="c-trace" aria-label="Etapas de la consulta"></div>
+      <div class="cchips" id="c-chips"></div>
+      <div class="clog" id="c-log" role="log" aria-live="polite"></div>
+      <form class="cform" id="c-form">
+        <textarea id="c-q" rows="2" maxlength="600" placeholder="Escribe una pregunta sobre las atenciones del SIS…" aria-label="Pregunta"></textarea>
+        <button id="c-send" type="submit">Preguntar</button>
+      </form>
+      <div class="ckey"><label for="c-key">Clave de la API (solo si la API la exige)</label><input id="c-key" type="password" autocomplete="off"></div>
+      <p class="note" id="c-note"></p>
+    </div>
+  </section>
+
+  <section class="view" id="v-gov" aria-label="Gobierno de datos">
+    <div class="card">
+      <h2>Gobierno de datos · qué se controla y dónde se ve</h2>
+      <p class="lede2">Gobernar el dato es poder responder cuatro preguntas: de dónde viene, si cumple reglas, quién lo usó y qué decisiones se tomaron con él. Estas son las respuestas del proyecto, con los resultados reales de la última corrida en la VPS.</p>
+      <h2 style="margin-top:14px">1 · Linaje: del archivo fuente al modelo en uso</h2>
+      <div class="chain">
+        <div class="lk"><small>FUENTE · MinIO</small><strong>14 zips</strong><small>bucket brayan · Clase_28_11/ · 2017-2025</small></div><span class="ar">→</span>
+        <div class="lk"><small>INGESTA</small><strong>74.581.049 filas</strong><small>787 s · 14 archivos leídos</small></div><span class="ar">→</span>
+        <div class="lk"><small>SERIE MENSUAL (plata)</small><strong>7.051 filas</strong><small>7.437 tras preprocesar · 75 series</small></div><span class="ar">→</span>
+        <div class="lk"><small>VARIABLES (oro)</small><strong>6.537 × 20</strong><small>2018-01 a 2025-12</small></div><span class="ar">→</span>
+        <div class="lk"><small>MODELO (oro)</small><strong>champion v4</strong><small>WAPE 5,26 %</small></div>
+      </div>
+      <p class="note">Cada informe por etapa (<code>reports/</code>) guarda la lista de archivos leídos, el conteo de filas de entrada y de salida y las columnas usadas. El diccionario de datos está en <code>docs/DICCIONARIO_DATOS.md</code>.</p>
+    </div>
+
+    <div class="card">
+      <h2>2 · Calidad: 11 reglas automáticas sobre la serie mensual (resultado real de la VPS)</h2>
+      <div class="tbl"><table><thead><tr><th>Regla</th><th>Si falla</th><th>Resultado</th><th>Estado</th></tr></thead><tbody>
+<tr><td><code>columnas_requeridas</code></td><td>bloquea</td><td>todas presentes</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>filas_minimas</code></td><td>bloquea</td><td>7.051 filas (mínimo 100)</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>nulos_period</code></td><td>bloquea</td><td>0 % de nulos (máximo 5 %)</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>nulos_region</code></td><td>bloquea</td><td>0 % de nulos (máximo 5 %)</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>nulos_nivel_eess</code></td><td>bloquea</td><td>0 % de nulos (máximo 5 %)</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>nulos_atenciones_mensual</code></td><td>bloquea</td><td>0 % de nulos (máximo 5 %)</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>objetivo_numerico</code></td><td>bloquea</td><td>tipo entero</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>objetivo_no_negativo</code></td><td>bloquea</td><td>0 valores negativos</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>duplicados</code></td><td>bloquea</td><td>0 % duplicados por periodo, región y nivel</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>cobertura_temporal</code></td><td>bloquea</td><td>108 meses (mínimo 24)</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+<tr><td><code>continuidad_temporal</code></td><td>solo avisa</td><td>0 meses faltantes</td><td><span class="st" style="--c:var(--ok)"><i></i>OK</span></td></tr>
+      </tbody></table></div>
+      <p class="note">Diez reglas detienen el pipeline y una solo avisa. Esto ya sirvió: con un solo zip la regla <code>cobertura_temporal</code> dio "12 meses (mínimo 24)" y frenó el despliegue antes de entrenar con datos insuficientes.</p>
+    </div>
+
+    <div class="two">
+      <div class="card">
+        <h2>3 · Decisiones sobre el modelo (registro champion/challenger)</h2>
+        <p class="lede2" style="margin-bottom:8px">Un modelo nuevo solo reemplaza al actual si baja el WAPE, y cada decisión queda registrada con su motivo.</p>
+        <div class="tbl"><table><thead><tr><th>Versión</th><th>Datos</th><th>WAPE</th><th>Decisión</th></tr></thead><tbody>
+          <tr><td>v1</td><td>8 zips</td><td>0,0671</td><td>champion inicial, luego archivada</td></tr>
+          <tr><td>v2 y v3</td><td>8 zips</td><td>0,0671</td><td>rechazadas: no mejoran</td></tr>
+          <tr><td><b>v4</b></td><td>14 zips</td><td><b>0,0526</b></td><td style="color:var(--ok)"><b>champion</b></td></tr>
+        </tbody></table></div>
+      </div>
+      <div class="card">
+        <h2>4 · Uso, accesos y datos personales</h2>
+        <ul style="margin:0;padding-left:18px;font-size:14px">
+          <li><b>Datos personales:</b> el CSV trae conteos de atenciones por región, establecimiento, servicio, sexo y grupo de edad. Sus columnas no incluyen nombres ni documentos de personas.</li>
+          <li><b>Auditoría:</b> cada pregunta al agente guarda fecha, texto (hasta 300 caracteres), herramientas usadas, tiempo y estado. No guarda claves.</li>
+          <li><b>Secretos:</b> viven en <code>.env</code> y en los secretos de GitHub, nunca en el repositorio.</li>
+          <li><b>Acceso:</b> la API escucha solo en 127.0.0.1 de la VPS y se entra por túnel SSH.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Lo que todavía no está resuelto (conviene decirlo)</h2>
+      <div class="gap"><b>Deriva sin vigilancia automática.</b> El cálculo PSI/KS existe (<code>main.py monitor</code>), pero el despliegue no lo ejecuta; en la VPS no hay informe de deriva.</div>
+      <div class="gap"><b>Sin roles ni usuarios.</b> Hay una sola clave compartida opcional y hoy está vacía en la VPS, porque el túnel SSH es la barrera. Para exponer la API a internet haría falta autenticación real.</div>
+      <div class="gap"><b>Retención de la auditoría sin definir.</b> Las preguntas pueden contener datos del usuario; antes de usarlo con usuarios reales hay que fijar cuánto tiempo se guardan.</div>
+      <div class="gap"><b>Sin responsable formal del dato</b> (data owner) ni catálogo corporativo: el diccionario y los informes cubren el proyecto, no una organización.</div>
+    </div>
+  </section>
+
+  <section class="view" id="v-test" aria-label="Pruebas integrales">
+    <div class="card">
+      <h2>Pruebas integrales · cinco niveles, de la más barata a la más real</h2>
+      <p class="lede2">La idea es detectar el fallo lo antes posible: primero el código, luego los componentes juntos, y al final lo que realmente quedó desplegado.</p>
+      <div class="kpis">
+        <div class="tile hi"><small>PRUEBAS AUTOMÁTICAS</small><strong>86 aprobadas</strong></div>
+        <div class="tile"><small>DURACIÓN (EJECUCIÓN LOCAL)</small><strong>3 min 46 s</strong></div>
+        <div class="tile"><small>JOB «QUALITY» EN GITHUB</small><strong>2 min 15 s</strong></div>
+        <div class="tile"><small>REGLA DE DESPLIEGUE</small><strong>sin pasar, no se despliega</strong></div>
+      </div>
+      <div class="tbl"><table><thead><tr><th>Nivel</th><th>Qué comprueba</th><th>Dónde y cuándo</th></tr></thead><tbody>
+        <tr><td><b>1 · Estática</b></td><td>Estilo y errores de código (ruff) y tipos de datos (mypy).</td><td>Job <code>quality</code>, en cada push.</td></tr>
+        <tr><td><b>2 · Unitarias</b></td><td>Datos (14) y modelado (15): normalización de nombres, ingesta parquet y CSV, cubo de dimensiones, reglas de validación, preprocesamiento, predicción multi-mes.</td><td><code>tests/test_data.py</code>, <code>tests/test_modeling.py</code>.</td></tr>
+        <tr><td><b>3 · Integración</b></td><td>Pipeline completo y por etapas leyendo de disco; la validación fallida detiene el pipeline y deja informe; un segundo entrenamiento no destrona a un champion mejor; API (salud, predicción, 503 sin modelo, exigencia de clave); agente con LLM simulado: auditoría, caché y respaldo cuando el LLM cae.</td><td><code>tests/test_pipeline_e2e.py</code> (17) y <code>tests/test_assistant.py</code> (39), en cada push.</td></tr>
+        <tr><td><b>4 · Humo en vivo</b></td><td>Contra lo desplegado: modelo champion, pronóstico de prueba, historia, cubo, validación y deriva; además, opcionalmente, búsqueda en documentos y una llamada real al LLM.</td><td>Botón «Ejecutar pruebas» en <code>/ops</code>, o <code>/ops/smoke</code>.</td></tr>
+        <tr><td><b>5 · Verificación del despliegue</b></td><td>Que el contenedor de la API esté arriba y que <code>/health</code> diga <code>model_loaded: true</code> (hasta 30 intentos, uno cada 3 s).</td><td>Último paso del job <code>deploy</code> (<code>check_deploy.sh</code>).</td></tr>
+      </tbody></table></div>
+      <p class="note">Las 39+14+15+17 funciones de prueba suman 85; pytest ejecuta 86 casos porque una prueba se repite con varios parámetros.</p>
+    </div>
+    <div class="card">
+      <h2>Lo que estas pruebas no cubren</h2>
+      <div class="gap"><b>El LLM real casi no se prueba automáticamente.</b> Las pruebas del agente usan un LLM simulado; la llamada real solo se verifica con el humo en vivo y la opción del LLM activada.</div>
+      <div class="gap"><b>No hay pruebas de carga.</b> No se midió cuántas consultas simultáneas aguanta, y con el LLM gratuito una respuesta puede tardar más de 50 s.</div>
+      <div class="gap"><b>No hay reintento automático de etapas.</b> Si una etapa falla, se corrige y se relanza el job (<em>Re-run failed jobs</em>); lo muestra la escena «Falla y reintento» de la vista Arquitectura.</div>
+    </div>
+  </section>
+
+  <section class="view" id="v-plan" aria-label="Plan de la exposición de 15 minutos">
+    <div class="card">
+      <h2>Exposición de 15 minutos · propuesta de guion</h2>
+      <p class="lede2">Cada tramo tiene un solo mensaje y como máximo dos cifras. Pulsa un tramo para ver qué decir y qué mostrar; el botón abre la vista correspondiente. Los tiempos son una propuesta para ensayar.</p>
+      <div class="tl" id="p-tl" role="tablist" aria-label="Tramos de la exposición"></div>
+      <div class="seg" id="p-seg" aria-live="polite"></div>
+    </div>
+    <div class="cols">
+      <div class="card">
+        <h2>Cómo elegir qué datos mostrar</h2>
+        <ul>
+          <li>Una cifra entra al guion solo si sostiene una decisión o una conclusión; si no, va al informe.</li>
+          <li>Máximo dos cifras por tramo, siempre con su referencia: «5,26 % de error frente a 6,44 % del método simple».</li>
+          <li>Lo que enseña una limitación honesta (Lima Metropolitana, deriva sin vigilar) vale más que otra métrica.</li>
+          <li>Hiperparámetros, esquema de columnas y detalles de código se dejan para las preguntas.</li>
+        </ul>
+        <p class="note"><b>Sí al guion:</b> 74,6 M de filas → 7.051 mensuales · 11 reglas, todas OK · WAPE 5,26 % frente a 6,44 % (18,4 % mejor) · 86 pruebas · 5 niveles de prueba.<br><b>Al informe:</b> parámetros de XGBoost, las 20 variables, tiempos por etapa, detalle de las versiones v1-v3.</p>
+      </div>
+      <div class="card">
+        <h2>Cómo asegurar que el público llega enterado</h2>
+        <ul>
+          <li><b>1-2 días antes:</b> enviar una página con la agenda, el objetivo y el glosario de abajo, más el informe técnico como lectura opcional.</li>
+          <li><b>Primer minuto:</b> decir qué van a ver y las tres ideas que deben llevarse.</li>
+          <li><b>En cada vista:</b> una frase que diga «lo que ves aquí es…» antes de explicarla.</li>
+          <li><b>Cierre:</b> repetir las tres conclusiones y dejar abierta la vista Exposición como respaldo.</li>
+          <li><b>Plan B:</b> hacer antes de la clase las preguntas del agente (así quedan en caché) y tener una captura de cada respuesta.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Glosario de una línea para el público</h2>
+      <div class="gl">
+        <div><b>Atención SIS</b>Una prestación de salud registrada para un asegurado del Seguro Integral de Salud.</div>
+        <div><b>Serie</b>La combinación de una región y un nivel de establecimiento (por ejemplo, Piura nivel I); son 75.</div>
+        <div><b>WAPE</b>Error porcentual ponderado: suma de errores dividida entre la suma de lo real. 5,26 % es desviarse unas 5 atenciones por cada 100.</div>
+        <div><b>Método simple (naive)</b>Predecir que el próximo mes será igual al último observado; es la vara que el modelo debe superar.</div>
+        <div><b>Champion / challenger</b>El modelo en uso y el candidato; el candidato lo reemplaza solo si reduce el error.</div>
+        <div><b>Medallón</b>Tres capas de datos: bronce (original), plata (limpio y validado) y oro (listo para usar).</div>
+        <div><b>Agente y RAG</b>Un modelo de lenguaje que decide qué herramienta usar y busca en documentos antes de responder.</div>
+      </div>
+    </div>
+  </section>
+</div>
+<script type="application/json" id="train-data">{"params": {"learning_rate": 0.05, "max_depth": 6, "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 1, "reg_lambda": 1.0, "n_estimators": 1000}, "early_stopping_rounds": 50, "best_vps": 262, "best_local": 308, "rounds": 358, "rmse_train": [117101, 106239, 96312, 87349, 79310, 71990, 65388, 59427, 54097, 49262, 44929, 40969, 37448, 34259, 31447, 28862, 26582, 24513, 22645, 21018, 19526, 18213, 17034, 15961, 15016, 14182, 13454, 12782, 12198, 11718, 11247, 10864, 10469, 10150, 9860, 9620, 9374, 9188, 9004, 8852, 8673, 8526, 8398, 8251, 8134, 8019, 7911, 7818, 7720, 7644, 7541, 7455, 7377, 7320, 7249, 7160, 7097, 7032, 6961, 6900, 6849, 6796, 6760, 6713, 6665, 6627, 6580, 6531, 6494, 6455, 6405, 6348, 6307, 6254, 6215, 6139, 6080, 6028, 5971, 5928, 5885, 5820, 5780, 5749, 5707, 5669, 5626, 5577, 5541, 5503, 5464, 5414, 5384, 5350, 5320, 5282, 5250, 5208, 5171, 5126, 5074, 5041, 4988, 4956, 4925, 4895, 4862, 4831, 4798, 4749, 4726, 4712, 4677, 4645, 4601, 4571, 4533, 4500, 4483, 4463, 4425, 4401, 4373, 4350, 4321, 4295, 4268, 4244, 4209, 4177, 4153, 4128, 4103, 4085, 4055, 4041, 4024, 3994, 3964, 3942, 3923, 3889, 3871, 3839, 3804, 3789, 3773, 3750, 3730, 3715, 3684, 3667, 3646, 3613, 3595, 3573, 3548, 3528, 3507, 3484, 3466, 3445, 3430, 3412, 3387, 3369, 3352, 3334, 3315, 3300, 3278, 3260, 3247, 3221, 3198, 3177, 3162, 3149, 3127], "rmse_val": [163161, 150006, 137581, 126353, 116551, 107365, 98833, 91306, 84544, 78350, 72896, 67924, 63441, 59223, 55722, 51954, 48941, 45871, 43002, 40777, 38293, 36189, 34244, 32360, 30858, 29494, 28342, 27258, 26299, 25464, 24526, 23748, 22968, 22250, 21585, 20981, 20588, 20195, 19727, 19473, 19114, 18911, 18599, 18371, 18196, 17995, 17785, 17606, 17451, 17400, 17343, 17262, 17188, 17061, 16946, 16869, 16838, 16808, 16735, 16661, 16625, 16599, 16569, 16544, 16493, 16428, 16399, 16361, 16344, 16267, 16209, 16174, 16160, 16134, 16135, 16161, 16140, 16108, 16107, 16079, 16084, 16111, 16089, 16087, 16093, 16105, 16093, 16074, 16081, 16078, 16064, 16071, 16080, 16079, 16063, 16048, 16029, 16041, 16051, 16072, 16084, 16094, 16104, 16120, 16132, 16095, 16071, 16053, 16043, 16034, 16044, 16019, 16005, 16009, 15996, 15980, 15975, 15977, 15981, 15985, 15977, 15965, 15938, 15948, 15946, 15928, 15923, 15919, 15915, 15924, 15917, 15905, 15910, 15906, 15920, 15916, 15915, 15905, 15898, 15915, 15902, 15909, 15892, 15909, 15906, 15913, 15908, 15902, 15897, 15902, 15887, 15884, 15882, 15879, 15885, 15891, 15891, 15907, 15903, 15906, 15909, 15903, 15912, 15904, 15905, 15914, 15922, 15922, 15916, 15910, 15909, 15911, 15924, 15922, 15929, 15945, 15945, 15953, 15954], "step": 2, "rows": {"train": 5648, "validation": 441, "test": 448, "total": 6537}, "split": {"train": "2018-01 a 2024-12", "validation": "2025-01 a 2025-06", "test": "2025-07 a 2025-12"}, "importance": {"lag_1": 0.4656, "roll_mean_3": 0.2885, "ewm_mean": 0.1578, "roll_mean_6": 0.0267, "lag_2": 0.0258, "lag_3": 0.008, "roll_mean_12": 0.0067, "expanding_mean": 0.0033, "lag_12": 0.0026, "month": 0.0024}, "months": ["2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12"], "national": {"atenciones_mensual": [8116305.0, 7982556.0, 8452501.0, 8155837.0, 8026774.0, 6882192.0], "prediction": [8370272.0, 8100042.0, 8001486.0, 8118435.0, 7928974.0, 6994578.0], "naive": [8576622.0, 8116305.0, 7982556.0, 8452501.0, 8155837.0, 8026774.0]}, "series": {"LIMA METROPOLITANA|I": {"actual": [992214.0, 1018923.0, 1134932.0, 1059601.0, 1046222.0, 878709.0], "pred": [979612.0, 948449.0, 953571.0, 922397.0, 889766.0, 801868.0], "naive": [1059246.0, 992214.0, 1018923.0, 1134932.0, 1059601.0, 1046222.0]}, "CAJAMARCA|I": {"actual": [533173.0, 535285.0, 543871.0, 528896.0, 519296.0, 436557.0], "pred": [527825.0, 530811.0, 525223.0, 515394.0, 526122.0, 467227.0], "naive": [546066.0, 533173.0, 535285.0, 543871.0, 528896.0, 519296.0]}, "PIURA|I": {"actual": [386025.0, 382515.0, 397471.0, 391817.0, 372744.0, 313878.0], "pred": [407767.0, 396798.0, 387967.0, 397584.0, 400274.0, 351614.0], "naive": [400161.0, 386025.0, 382515.0, 397471.0, 391817.0, 372744.0]}}, "metrics": {"mae": 5588.6315105727745, "rmse": 16108.708064973733, "mape": 0.9252527272023626, "smape": 0.33503299854298385, "wape": 0.05258102824401341, "r2": 0.9903166341063722}, "baselines": {"naive": 0.06443358048679476, "seasonal_naive": 0.07161597327294207}, "trained_at": "2026-12-12T17:15:17.620714+00:00", "features": ["lag_1", "lag_2", "lag_3", "lag_6", "lag_12", "roll_mean_3", "roll_std_3", "roll_mean_6", "roll_std_6", "roll_mean_12", "roll_std_12", "ewm_mean", "expanding_mean", "momentum", "month", "quarter", "month_sin", "month_cos", "region", "nivel_eess"]}</script>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+const $=id=>document.getElementById(id);
+const svg=$('arch');
+const L={head:$('L-head'),zone:$('L-zone'),edges:$('L-edges'),flow:$('L-flow'),nodes:$('L-nodes'),parts:$('L-parts')};
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in (attrs||{}))e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e;}
+function txt(parent,x,y,s,cls,attrs){const t=el('text',Object.assign({x,y,class:cls},attrs||{}),parent);t.textContent=s;return t;}
+function ortho(x1,y1,x2,y2,xm,r=10){
+  if(Math.abs(y2-y1)<1)return `M${x1} ${y1} H${x2}`;
+  const sy=Math.sign(y2-y1),sx=Math.sign(x2-x1)||1;r=Math.min(r,Math.abs(y2-y1)/2,Math.abs(xm-x1),Math.abs(x2-xm));
+  return `M${x1} ${y1} H${xm-sx*r} Q${xm} ${y1} ${xm} ${y1+sy*r} V${y2-sy*r} Q${xm} ${y2} ${xm+sx*r} ${y2} H${x2}`;
+}
+
+/* ---------- Información de cada componente ---------- */
+const INFO={
+  dev:{t:'VS Code · desarrollo local',c:'user',b:'Se escribe y se prueba el código en el equipo del desarrollador. Con un solo comando se corre el pipeline completo en local con datos sintéticos y se ejecutan las pruebas antes de subir nada.',g:['Python','pytest','datos sintéticos','python main.py pipeline']},
+  git:{t:'Repositorio Git',c:'app',b:'Cada push a la rama main arranca el flujo de CI/CD. El repositorio está hoy en GitHub y es público, así que el archivo .env con las claves nunca se sube. El profesor mencionó Bitbucket: el flujo es el mismo con Bitbucket Pipelines, solo cambia el archivo de la tubería.',g:['GitHub (hoy)','rama main','.env excluido','Bitbucket: por confirmar']},
+  usr:{t:'Usuario final',c:'user',b:'Entra desde el navegador al chat visual (/chat) para hacer preguntas, o al centro de control (/ops) para ver el flujo, el modelo, el gobierno de datos y las pruebas. La API escucha solo en 127.0.0.1 de la VPS, así que se accede con un túnel SSH.',g:['/chat','/ops','túnel SSH']},
+  q:{t:'Job quality · puerta de calidad',c:'portal',b:'Primera mitad del CI. Revisa el estilo del código (ruff), los tipos (mypy) y corre las pruebas unitarias y de integración (pytest). Si algo falla, el despliegue no ocurre: ningún cambio roto llega a la VPS.',g:['ruff','mypy','pytest','bloquea si falla']},
+  d:{t:'Job deploy · despliegue',c:'portal',b:'Segunda mitad del CI. Con una llave y cuatro secretos guardados en el repositorio, se conecta por SSH a la VPS, sincroniza el código con rsync sin tocar el .env, los datos ni los modelos, construye la imagen, lanza el entrenamiento y reinicia la API. Termina comprobando que la API cargó el modelo.',g:['SSH','rsync','docker compose','check_deploy.sh','~27 min con 14 zips']},
+  minio:{t:'MinIO · datos',c:'data',b:'Almacén de objetos de la VPS con los 14 archivos zip de atenciones del SIS, de 2017 a 2025, unos 9 GB de CSV. El pipeline los lee por bloques, así que no necesita cargarlos enteros en memoria.',g:['14 zips','2017-2025','bucket brayan','lectura por bloques']},
+  tr:{t:'Trainer · pipeline de entrenamiento',c:'gis',b:'Contenedor que se ejecuta y termina. Ingesta y agrega decenas de millones de filas a series mensuales por región y nivel, valida los datos con 11 reglas, limpia, crea variables, entrena XGBoost con parada temprana y lo compara contra baselines simples antes de registrarlo.',g:['ingesta','11 reglas de validación','XGBoost','parada temprana','baselines']},
+  reg:{t:'Registro de modelos · champion / challenger',c:'oracle',b:'Cada entrenamiento crea una versión nueva. Un challenger solo pasa a champion si mejora el WAPE del champion actual, y se guarda el motivo de la decisión. En la VPS, v1 a v3 se entrenaron con 8 zips (WAPE 0.0671) y v4 con los 14 zips (WAPE 0.0526): v4 es el champion.',g:['v4 champion','WAPE 0.0526','18,4 % mejor que el baseline','motivo auditado']},
+  api:{t:'API FastAPI',c:'app',b:'Sirve el pronóstico (/predict), el agente (/agent/ask), el chat visual (/chat) y el centro de control (/ops). Carga el champion al arrancar. Una clave opcional (X-API-Key) protege los endpoints sensibles.',g:['/predict','/agent/ask','/chat','/ops','127.0.0.1:8010']},
+  vol:{t:'Volúmenes Docker',c:'data',b:'Disco compartido entre el trainer y la API: modelo champion, series mensuales y cubo de dimensiones, informes de cada etapa y registro de auditoría. Así la API ve exactamente lo que entrenó el trainer.',g:['modelo champion','cubo de dimensiones','informes','auditoría']},
+  agent:{t:'Agente',c:'etl',b:'Bucle de herramientas independiente del proveedor: el modelo de lenguaje decide qué herramienta llamar, el código la ejecuta y devuelve el resultado, y se repite hasta redactar la respuesta. Tiene caché de respuestas repetidas, registro de auditoría y modelo de respaldo.',g:['tool-use','caché 10 min','auditoría','respaldo']},
+  llm:{t:'Modelo de lenguaje',c:'ext',b:'Solo razona y redacta: no orquesta el sistema. Hoy usa Gemini por su API compatible con OpenAI. Cambiar a Claude, DeepSeek o un modelo local es cambiar una línea de configuración. Cada llamada tiene un tope de 20 s y 2 reintentos, para que una saturación del proveedor no deje la página colgada.',g:['Gemini (hoy)','Claude','DeepSeek','Ollama','20 s · 2 reintentos']},
+  tools:{t:'Herramientas del agente',c:'gis',b:'consultar_historico: totales, participación, variación anual, CAGR y estacionalidad por región, nivel, sexo, edad, servicio, plan y provincia. pronosticar_atenciones: usa el champion. optimizar_asignacion: reparto de profesionales por programación entera. buscar_documentos: RAG con cita de la fuente.',g:['histórico + estadísticos','pronóstico','optimización MILP','RAG']},
+  rag:{t:'Índice RAG',c:'data',b:'Búsqueda TF-IDF sobre los documentos de docs/ (md, txt y pdf) y respuesta con la fuente citada. Hoy el corpus son los documentos del propio proyecto; para responder sobre normativa del SIS o del MINSA hay que añadir esos PDF públicos a docs/corpus/.',g:['TF-IDF','cita de fuente','falta normativa SIS/MINSA']},
+  f1:{t:'Orquestado de punta a punta',c:'portal',b:'Un push dispara la cadena completa sin pasos manuales: calidad, despliegue, entrenamiento, registro y servicio. Es la misma cadena que se ve en la animación.',g:['push → CI → deploy → train → serve']},
+  f2:{t:'Modelos con gobierno',c:'oracle',b:'Ningún modelo reemplaza al champion si no lo mejora, y cada decisión guarda su motivo. El modelo en producción supera en 18,4 % al mejor baseline en el periodo de prueba (jul-dic 2025).',g:['champion / challenger','motivo guardado','baselines']},
+  f3:{t:'Resiliencia del agente',c:'etl',b:'Reintentos con espera creciente, tope de tiempo por llamada, modelo de respaldo, caché de respuestas repetidas y mensajes de error legibles. Antes, una saturación de Gemini podía dejar una pregunta esperando unos 5 minutos.',g:['reintentos','respaldo','caché','errores legibles']},
+  f4:{t:'Gobierno de datos',c:'data',b:'Validación que bloquea el pipeline, linaje de los datos (fuente, archivos, filas), diccionario de datos, detección de deriva y auditoría de cada pregunta al agente. Todo se ve en la pestaña Gobierno del centro de control.',g:['11 reglas','linaje','deriva PSI','auditoría']},
+  f5:{t:'Pruebas integrales',c:'app',b:'Pruebas unitarias y de integración sobre el pipeline completo, la API y el agente en cada push, más pruebas de humo en vivo sobre lo desplegado (botón en el centro de control).',g:['86 pruebas','CI en cada push','humo en vivo']},
+};
+
+const VAL=[
+  ['Código, Git y CI (ruff, mypy, pytest)','ok','En uso','86 pruebas; bloquea el despliegue si fallan'],
+  ['Despliegue por SSH + rsync','ok','En uso','Última corrida con los 14 zips: exitosa'],
+  ['Entrenamiento con los 14 zips','ok','En uso','Champion v4, WAPE 0.0526, 18,4 % mejor que el baseline'],
+  ['Búsqueda de hiperparámetros (Optuna)','warn','No se usa en el despliegue','Existe con pipeline --optimize; hoy se entrena con parámetros fijos'],
+  ['Registro champion / challenger','ok','En uso','Guarda el motivo de cada decisión'],
+  ['API FastAPI + chat + centro de control','ok','En uso','Acceso por túnel SSH'],
+  ['Agente con Gemini','warn','Con límite','La capa gratuita se satura; hay tope de tiempo y respaldo configurable'],
+  ['Agente con Claude','warn','Sin probar','Código y pruebas con cliente simulado; falta probar con clave real'],
+  ['RAG sobre documentos','warn','Parcial','Corpus = documentos del proyecto; faltan los PDF de normativa'],
+  ['Reentrenamiento orquestado (Airflow)','warn','Propuesto','DAG definido en el repositorio; no conectado al despliegue actual'],
+  ['Monitoreo de deriva en el despliegue','warn','No se ejecuta','El paso monitor existe, pero el CI no lo corre: el panel de deriva sale vacío'],
+  ['Registro en MLflow','warn','Sin verificar','Funciona el registro local; la conexión al servidor MLflow no está confirmada'],
+  ['Repositorio y CI en Bitbucket','warn','Por confirmar','Hoy es GitHub Actions; el profesor mencionó Bitbucket'],
+];
+$('val-body').innerHTML=VAL.map(([n,c,s,o])=>`<tr><td>${n}</td><td><span class="st" style="--c:var(--${c})"><i></i>${s}</span></td><td>${o}</td></tr>`).join('');
+document.querySelectorAll('.stack td').forEach(c=>{c.dataset.l=['Componente','Estado','Observación'][c.cellIndex];});
+
+/* ---------- Flujos simulados ---------- */
+const SC=[
+  {id:'push_ci',name:'Push → CI/CD',org:'Desarrollador (VS Code)',dst:'VPS (código nuevo)',proto:'git push · SSH + rsync',routes:[[['dev_git','git_q','q_d','d_tr'],1]]},
+  {id:'entrenamiento',name:'Entrenamiento y registro',org:'MinIO (14 zips)',dst:'Modelo champion',proto:'pipeline · XGBoost · parada temprana',routes:[[['minio_tr','tr_reg','reg_api'],3],[['minio_tr','tr_vol','vol_api'],2]]},
+  {id:'falla',name:'Falla en la validación',org:'MinIO (solo 1 zip)',dst:'Pipeline detenido: sin modelo nuevo',proto:'validate: cobertura 12 < 24 meses',routes:[[['minio_tr'],1]],final:'ERROR · validate',finalCls:'bad',failNode:'tr'},
+  {id:'reintento',name:'Reintento tras corregir',org:'GitHub · Re-run failed jobs',dst:'Modelo champion (versión nueva)',proto:'ingesta reutiliza descargas previas',routes:[[['d_tr'],1],[['minio_tr','tr_reg','reg_api'],3]],final:'OK TRAS REINTENTO MANUAL',finalCls:'ok'},
+  {id:'pronostico',name:'Pronóstico por API',org:'Usuario',dst:'Modelo champion',proto:'HTTPS /predict (túnel SSH)',routes:[[['usr_api'],3],[['vol_api'],1]]},
+  {id:'agente',name:'Pregunta al agente',org:'Usuario (chat)',dst:'Respuesta con gráfico',proto:'/agent/ask · tool-use',routes:[[['usr_api','api_agent','agent_llm','agent_tools','tools_rag'],1],[['usr_api','api_agent','agent_tools','tools_api'],2]]},
+  {id:'gobierno',name:'Centro de control /ops',org:'Usuario / profesor',dst:'Informes y auditoría',proto:'GET /ops/summary · /ops/smoke',routes:[[['usr_api','vol_api'],1]]},
+];
+
+/* ---------- Encabezado ---------- */
+txt(L.head,30,44,'SIS MLOps · orquestación de punta a punta','t-h1');
+txt(L.head,30,68,'Implementado y desplegado en la VPS · diciembre de 2026 · pronóstico de atenciones del SIS con RAG y agente','t-h2');
+const scnText=txt(L.head,1570,44,'','t-scn t-end');
+const tagG=el('g',{class:'tag'},L.head);
+const tagRect=el('rect',{x:0,y:30,width:96,height:19,rx:4},tagG);
+const tagText=txt(tagG,0,43.5,'SIMULACIÓN','t-mid');
+[['user','Desarrollo'],['portal','CI/CD'],['gis','Plataforma'],['data','Datos'],['etl','Agente'],['ext','Externo']].forEach(([c,l],i)=>{
+  const g=el('g',{class:'leg'},L.head),x=930+i*105;
+  el('circle',{cx:x,cy:64,r:4.5,style:`fill:var(--${c})`},g);txt(g,x+10,68,l,'');
+});
+
+/* ---------- Banda de etapas (se encienden al paso de la solicitud) ---------- */
+const COLS=[135,375,650,950,1340];
+const STAGES=[['01 · desarrollo','Código y Git'],['02 · integración','CI/CD'],['03 · plataforma','VPS · datos'],['04 · modelo','Pipeline y registro'],['05 · servicio','API · agente · RAG']];
+el('rect',{x:30,y:84,width:1540,height:64,rx:12,class:'band'},L.zone);
+const chips=STAGES.map(([a,b],i)=>{
+  const x=COLS[i]-75,g=el('g',{class:'chip'},L.zone);
+  el('rect',{x,y:93,width:150,height:46,rx:8},g);
+  txt(g,x+11,109,a,'t-tiny');txt(g,x+11,128,b,'t-title',{style:'font-size:13px'});
+  el('circle',{cx:x+138,cy:104,r:4,class:'sd'},g);
+  if(i<4)el('line',{x1:x+153,y1:116,x2:COLS[i+1]-78,y2:116,class:'chiparrow','marker-end':'url(#arr)'},L.zone);
+  return g;
+});
+
+/* ---------- Zonas ---------- */
+function zone(x,y,w,h,t,c){el('rect',{x,y,width:w,height:h,rx:12,class:'zone',style:`--z:var(--${c})`},L.zone);txt(L.zone,x+12,y+16,t,'zone-t',{style:`--z:var(--${c})`});}
+zone(30,172,215,392,'DESARROLLO','user');
+zone(265,172,225,300,'CI/CD · GITHUB ACTIONS','portal');
+zone(515,172,560,412,'VPS CONTABO · DOCKER COMPOSE','gis');
+zone(1125,172,445,412,'ASISTENTE · AGENTE + RAG','etl');
+
+/* ---------- Nodos ---------- */
+const N={};
+function box(n){
+  const g=el('g',{class:'node','data-id':n.id,tabindex:'0',role:'button','aria-label':INFO[n.id].t,style:`--c:var(--${n.c})`},L.nodes);
+  n.halo=el('rect',{x:n.x-4,y:n.y-4,width:n.w+8,height:n.h+8,rx:13,class:'halo',filter:'url(#soft)'},g);
+  el('rect',{x:n.x,y:n.y,width:n.w,height:n.h,rx:10,class:'box'},g);
+  const ty=n.y+(n.h<60?22:25);
+  el('circle',{cx:n.x+15,cy:ty-4.5,r:4.5,class:'dot'},g);
+  txt(g,n.x+27,ty,n.t,'t-title');
+  const sy=n.y+(n.h<60?40:44);
+  (n.s||[]).forEach((s,i)=>txt(g,n.x+14,sy+i*15,s,'t-sub'));
+  if(n.pv)txt(g,n.x+n.w-10,n.y+n.h-10,'POR CONFIRMAR','pv t-end');
+  n.g=g;N[n.id]=n;return n;
+}
+[
+  {id:'dev',x:42,y:205,w:190,h:96,c:'user',t:'VS Code',s:['código · pruebas · config','python main.py (local)']},
+  {id:'git',x:42,y:325,w:190,h:96,c:'app',t:'Repositorio Git',s:['GitHub · rama main','el push dispara el CI'],pv:1},
+  {id:'usr',x:42,y:445,w:190,h:100,c:'user',t:'Usuario final',s:['navegador','chat /chat · panel /ops']},
+  {id:'q',x:277,y:205,w:201,h:110,c:'portal',t:'Job quality',s:['ruff · mypy · pytest','86 pruebas','bloquea si algo falla']},
+  {id:'d',x:277,y:335,w:201,h:110,c:'portal',t:'Job deploy',s:['SSH + rsync a la VPS','docker compose build / up','verifica que cargó el modelo']},
+  {id:'minio',x:535,y:205,w:230,h:92,c:'data',t:'MinIO · datos',s:['14 zips · 2017-2025','bucket brayan · ~9 GB']},
+  {id:'reg',x:845,y:205,w:215,h:92,c:'oracle',t:'Registro de modelos',s:['champion / challenger','promueve solo si mejora']},
+  {id:'tr',x:535,y:325,w:230,h:130,c:'gis',t:'Trainer · pipeline',s:['ingesta → validación → limpieza','variables → XGBoost (parada temprana)','evaluación frente a baselines']},
+  {id:'api',x:845,y:325,w:215,h:130,c:'app',t:'API FastAPI',s:['/predict · /agent/ask','/chat · /ops','127.0.0.1:8010']},
+  {id:'vol',x:535,y:480,w:230,h:74,c:'data',t:'Volúmenes Docker',s:['modelo · series y cubo','informes · auditoría']},
+  {id:'agent',x:1140,y:205,w:170,h:110,c:'etl',t:'Agente',s:['bucle de herramientas','caché · auditoría','respaldo si cae el LLM']},
+  {id:'llm',x:1370,y:205,w:185,h:110,c:'ext',t:'Modelo de lenguaje',s:['Gemini (hoy) · Claude','DeepSeek · Ollama','20 s · 2 reintentos']},
+  {id:'tools',x:1140,y:340,w:415,h:130,c:'gis',t:'Herramientas del agente',s:['el modelo elige cuál usar']},
+  {id:'rag',x:1140,y:495,w:415,h:72,c:'data',t:'Índice RAG · documentos',s:['TF-IDF sobre docs/*.md y PDF · cita la fuente [archivo.md]']},
+].forEach(box);
+
+// Herramientas: cuatro etiquetas dentro del nodo
+['consultar_historico','pronosticar_atenciones','optimizar_asignacion','buscar_documentos'].forEach((s,i)=>{
+  const x=1154+(i%2)*200,y=398+Math.floor(i/2)*32;
+  el('rect',{x,y,width:190,height:26,rx:5,class:'mini'},N.tools.g);txt(N.tools.g,x+95,y+17,s,'t-mono t-mid');
+});
+
+// Tarjeta del flujo en curso
+const KPI={};
+(function(){
+  const g=el('g',{},L.nodes);
+  el('rect',{x:1125,y:610,width:445,height:150,rx:10,class:'kpi-box'},g);
+  txt(g,1141,632,'FLUJO EN CURSO','t-tiny');
+  KPI.name=txt(g,1141,654,'','t-title');
+  el('line',{x1:1141,y1:666,x2:1554,y2:666,class:'krule'},g);
+  [['org','Origen'],['dst','Destino'],['proto','Protocolo'],['st','Estado']].forEach(([k,l],i)=>{const y=686+i*20;txt(g,1141,y,l,'kl');KPI[k]=txt(g,1554,y,'—','kv');});
+})();
+
+// Banda inferior: lo que cubre el proyecto
+[['f1','Orquestado de punta a punta','portal','push → CI → deploy → train → serve','sin pasos manuales'],['f2','Modelos con gobierno','oracle','champion / challenger','solo promueve si mejora'],['f3','Resiliencia del agente','etl','reintentos · respaldo · caché','errores legibles'],['f4','Gobierno de datos','data','validación · linaje · deriva','auditoría de consultas'],['f5','Pruebas integrales','app','86 pruebas en cada push','humo en vivo en /ops']].forEach(([id,t,c,a,b],i)=>box({id,x:30+i*311,y:772,w:296,h:96,c,t,s:[a,b]}));
+
+/* ---------- Aristas ---------- */
+const EM={};
+function edge(id,from,to,col,d,c,o){o=o||{};const base=el('path',{d,class:'edge','marker-end':'url(#arr)'},L.edges);if(o.both)base.setAttribute('marker-start','url(#arr)');const flow=el('path',{d,class:'flow',style:`--c:var(--${c})`},L.flow);EM[id]={id,from,to,col,base,flow,len:base.getTotalLength(),heat:0};if(o.lbl)txt(L.edges,o.lbl[0],o.lbl[1],o.lbl[2],'t-lbl'+(o.lbl[3]?' t-mid':''));}
+edge('dev_git','dev','git',0,'M137 301 V325','user',{lbl:[147,318,'git push']});
+edge('git_q','git','q',1,ortho(232,373,277,260,255),'app');
+edge('q_d','q','d',1,'M377 315 V335','portal',{lbl:[385,330,'si pasa']});
+edge('d_tr','d','tr',2,'M478 390 H535','portal',{lbl:[506,382,'SSH',1]});
+edge('minio_tr','minio','tr',2,'M650 297 V325','data',{lbl:[658,314,'lee 14 zips']});
+edge('tr_reg','tr','reg',3,ortho(765,350,845,251,805),'gis',{lbl:[812,300,'registra']});
+edge('reg_api','reg','api',3,'M952 297 V325','oracle',{lbl:[960,314,'champion']});
+edge('tr_vol','tr','vol',3,'M650 455 V480','gis',{lbl:[658,472,'guarda']});
+edge('vol_api','vol','api',4,'M765 517 H890 Q900 517 900 507 V455','data',{both:1,lbl:[826,510,'datos',1]});
+edge('usr_api','usr','api',4,'M137 545 V620 Q137 630 147 630 H990 Q1000 630 1000 620 V455','user',{lbl:[560,624,'HTTPS · túnel SSH',1]});
+edge('api_agent','api','agent',4,ortho(1060,380,1140,260,1100),'app',{lbl:[1100,254,'/agent/ask',1]});
+edge('agent_llm','agent','llm',4,'M1310 260 H1370','etl',{both:1,lbl:[1340,252,'tool-use',1]});
+edge('agent_tools','agent','tools',4,'M1225 315 V340','etl',{lbl:[1233,332,'ejecuta']});
+edge('tools_rag','tools','rag',4,'M1347 470 V495','gis',{lbl:[1355,487,'busca']});
+edge('tools_api','tools','api',4,'M1140 425 H1060','gis',{lbl:[1100,418,'modelo y cubo',1]});
+
+/* ---------- Simulación ---------- */
+const SPEED=200,DWELL=0.14,NP=26;
+let running=true,speed=1,simT=0,sc,scIdx=0,plan=[],parts=[],spawned=0,done=false,doneAt=0;
+const heat={};
+function rng(seed){return()=>{seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296;};}
+function startScenario(i){
+  parts.forEach(p=>p.els.forEach(e=>e.remove()));
+  scIdx=i;sc=SC[i];simT=0;parts=[];spawned=0;done=false;
+  for(const id in N)if(N[id].halo)N[id].halo.style.stroke='';
+  const r=rng(i*97+13),tot=sc.routes.reduce((a,[,w])=>a+w,0);
+  plan=Array.from({length:NP},(_,k)=>{let x=r()*tot,route=sc.routes[0][0];for(const [rt,w] of sc.routes){if(x<w){route=rt;break;}x-=w;}return{t:0.4+k*(3/NP)+r()*0.05,route};});
+  const used=new Set(),usedEdges=new Set();
+  sc.routes.forEach(([rt])=>rt.forEach(eid=>{usedEdges.add(eid);used.add(EM[eid].from);used.add(EM[eid].to);}));
+  for(const id in N)if(N[id].g)N[id].g.classList.toggle('dim',!used.has(id)&&!/^f\d$/.test(id));
+  for(const k in EM)EM[k].base.style.opacity=usedEdges.has(k)?1:.3;
+  scnText.textContent=`▶ ${sc.id} · ${sc.name}`;
+  const w=scnText.getComputedTextLength();tagRect.setAttribute('x',1570-w-108);tagText.setAttribute('x',1570-w-60);
+  KPI.name.textContent=sc.name;KPI.org.textContent=sc.org;KPI.dst.textContent=sc.dst;KPI.proto.textContent=sc.proto;
+  document.querySelectorAll('#sc-group button').forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
+}
+function colorOf(route){const e=EM[route[0]];return e.flow.style.getPropertyValue('--c');}
+function spawn(pl){const c=colorOf(pl.route),els=[0.35,0.6,1].map((o,j)=>el('circle',{r:[1.8,2.4,3.4][j],class:'p-head',style:`fill:${c}`,opacity:o,visibility:'hidden'},L.parts));parts.push({route:pl.route,i:0,s:0,wait:0,done:false,els});}
+function step(dt){
+  simT+=dt;
+  while(spawned<plan.length&&simT>=plan[spawned].t){spawn(plan[spawned]);spawned++;}
+  for(const p of parts){
+    if(p.done)continue;
+    if(p.wait>0){p.wait-=dt;continue;}
+    const ed=EM[p.route[p.i]];ed.heat=1;p.s+=SPEED*dt;
+    if(p.s>=ed.len){
+      heat[ed.to]=1;
+      p.i++;
+      if(p.i>=p.route.length){p.done=true;p.els.forEach(e=>e.remove());}
+      else{p.s=0;p.wait=DWELL;const c=EM[p.route[p.i]].flow.style.getPropertyValue('--c');p.els.forEach(e=>e.style.fill=c);}
+    }
+  }
+  const d=dt*1.8;
+  for(const k in heat)heat[k]=Math.max(0,heat[k]-d);
+  for(const k in EM)EM[k].heat=Math.max(0,EM[k].heat-dt*2.5);
+  if(!done&&spawned===plan.length&&parts.every(p=>p.done)){done=true;doneAt=simT;}
+  if(done&&simT-doneAt>(sc.finalCls==='bad'?6:2.4))startScenario((scIdx+1)%SC.length);
+}
+function render(){
+  for(const p of parts){
+    if(p.done)continue;
+    const ed=EM[p.route[p.i]];
+    if(p.wait>0){p.els.forEach(e=>e.setAttribute('visibility','hidden'));continue;}
+    [p.s-16,p.s-8,p.s].forEach((s,j)=>{const e=p.els[j];if(s<0){e.setAttribute('visibility','hidden');return;}const pt=ed.base.getPointAtLength(Math.min(s,ed.len));e.setAttribute('cx',pt.x.toFixed(1));e.setAttribute('cy',pt.y.toFixed(1));e.setAttribute('visibility','visible');});
+  }
+  for(const k in EM)EM[k].flow.style.opacity=(EM[k].heat*0.9).toFixed(2);
+  for(const id in N){const n=N[id];if(n.halo)n.halo.style.opacity=((heat[id]||0)*0.9).toFixed(2);}
+  if(sc.failNode&&done){const h=N[sc.failNode].halo;h.style.stroke='var(--bad)';h.style.opacity='.95';}
+  const active=new Set();
+  parts.forEach(p=>{if(!p.done)active.add(EM[p.route[p.i]].col);});
+  const usedCols=new Set();sc.routes.forEach(([rt])=>rt.forEach(e=>usedCols.add(EM[e].col)));
+  const minCol=Math.min(...usedCols);
+  chips.forEach((g,s)=>{
+    const run=active.has(s)||(s===minCol&&spawned<plan.length);
+    g.classList.toggle('run',run);g.classList.toggle('ok',!run&&done&&usedCols.has(s)&&(sc.finalCls||'ok')==='ok');
+  });
+  KPI.st.textContent=done?(sc.final||'COMPLETADO'):'EN CURSO';
+  KPI.st.setAttribute('class','kv '+(done?(sc.finalCls||'ok'):'run'));
+}
+let last=performance.now();
+function frame(now){const dt=Math.min(0.05,(now-last)/1000);last=now;const v=document.body.dataset.view||'arch';if(v==='arch'&&running){step(dt*speed);render();}if(v==='train'&&trPlaying)trTick(dt);requestAnimationFrame(frame);}
+
+/* ---------- Interacción ---------- */
+function show(id){
+  const inf=INFO[id];if(!inf)return;
+  document.querySelectorAll('.node.sel').forEach(n=>n.classList.remove('sel'));
+  const g=svg.querySelector(`[data-id="${id}"]`);if(g)g.classList.add('sel');
+  const t=$('d-title');t.style.setProperty('--c',`var(--${inf.c})`);t.querySelector('span').textContent=inf.t;
+  $('d-body').textContent=inf.b;
+  $('d-tags').replaceChildren(...inf.g.map(s=>{const e=document.createElement('span');e.textContent=s;return e;}));
+}
+svg.addEventListener('click',e=>{const g=e.target.closest('[data-id]');if(g)show(g.dataset.id);});
+svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){const g=e.target.closest('[data-id]');if(g){e.preventDefault();show(g.dataset.id);}}});
+const playBtn=$('btn-play');
+function setRunning(v){running=v;playBtn.textContent=v?'Pausar':'Reproducir';svg.classList.toggle('paused',!v);last=performance.now();}
+playBtn.addEventListener('click',()=>setRunning(!running));
+document.querySelectorAll('[data-speed]').forEach(b=>b.addEventListener('click',()=>{speed=+b.dataset.speed;document.querySelectorAll('[data-speed]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));}));
+const scg=$('sc-group');
+SC.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.textContent=s.name;b.setAttribute('aria-pressed','false');b.addEventListener('click',()=>{startScenario(i);render();});scg.appendChild(b);});
+function setCapture(on){document.body.classList.toggle('capture',on);if(on){try{const p=document.documentElement.requestFullscreen?.();if(p&&p.catch)p.catch(()=>{});}catch(_){}}else if(document.fullscreenElement){try{document.exitFullscreen().catch(()=>{});}catch(_){}}}
+$('btn-capture').addEventListener('click',()=>setCapture(true));
+$('btn-exit').addEventListener('click',()=>setCapture(false));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')setCapture(false);if(e.key===' '&&e.target===document.body){e.preventDefault();setRunning(!running);}});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&document.body.classList.contains('capture'))setCapture(false);});
+
+
+/* ---------- Vistas: Medallón y Entrenamiento ---------- */
+const nfmt=n=>String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g,'\u00A0');
+const pct=(x,d=2)=>(x*100).toFixed(d).replace('.',',')+' %';
+const dec=(x,d)=>x.toFixed(d).replace('.',',');
+const fm=v=>v>=1e6?dec(v/1e6,1)+' M':v>=1e3?Math.round(v/1e3)+' mil':String(Math.round(v));
+let TR=null,trReady=false,trFrac=0,trPlaying=false;
+const trEls={};
+function svgBox(id,w,h){const s=$(id);s.setAttribute('viewBox','0 0 '+w+' '+h);s.replaceChildren();return s;}
+function trTiles(){
+  const m=TR.metrics,b=TR.baselines;
+  const items=[['WAPE del modelo',pct(m.wape),'hi'],['Mejor baseline (naive)',pct(b.naive)],['Naive estacional',pct(b.seasonal_naive)],['Mejora sobre naive',pct(1-m.wape/b.naive,1),'hi'],['R²',dec(m.r2,3)],['Error medio (MAE)',nfmt(Math.round(m.mae))+' atenc.']];
+  $('tr-tiles').replaceChildren(...items.map(([l,v,c])=>{const d=document.createElement('div');d.className='tile '+(c||'');const s=document.createElement('small');s.textContent=l;const st=document.createElement('strong');st.textContent=v;d.append(s,st);return d;}));
+}
+function trSplit(){
+  const s=svgBox('tr-split',1000,128),x0=20,W=960,r=TR.rows,tot=96,wTr=W*84/tot,wVa=W*6/tot,wTe=W*6/tot;
+  [[x0,wTr,'var(--portal)'],[x0+wTr,wVa,'var(--gis)'],[x0+wTr+wVa,wTe,'var(--oracle)']].forEach(([x,w,c])=>el('rect',{x,y:42,width:w-2,height:34,rx:6,fill:c,opacity:.9},s));
+  txt(s,x0,30,'ENTRENAMIENTO · '+TR.split.train+' · '+nfmt(r.train)+' filas','tl');
+  txt(s,x0+wTr+wVa/2,100,'VALIDACIÓN','tk m');txt(s,x0+wTr+wVa/2,115,nfmt(r.validation)+' filas','tk m');
+  txt(s,x0+wTr+wVa+wTe/2,100,'PRUEBA','tk m');txt(s,x0+wTr+wVa+wTe/2,115,nfmt(r.test)+' filas','tk m');
+  txt(s,x0+wTr+wVa/2,30,'2025-01 a 06','tk m');txt(s,x0+wTr+wVa+wTe/2-6,30,'2025-07 a 12','tk m');
+  $('tr-split-note').textContent='La validación decide cuándo parar de añadir árboles. La prueba solo se usa al final para medir el error. Después se reentrena con las '+nfmt(r.total)+' filas y '+TR.best_vps+' árboles, el valor real de la VPS.';
+}
+function curveSetup(){
+  const s=svgBox('tr-curve',760,330),L=62,R=18,T=18,B=44,W=760-L-R,H=330-T-B,ymax=170000;
+  trEls.g={L,T,W,H,ymax};
+  [0,50000,100000,150000].forEach(v=>{const y=T+H*(1-v/ymax);el('line',{x1:L,x2:L+W,y1:y,y2:y,class:v?'gr':'ax'},s);txt(s,L-8,y+4,v?fm(v):'0','tk e');});
+  [0,100,200,300].forEach(r=>{const x=L+W*r/(TR.rounds-1);el('line',{x1:x,x2:x,y1:T+H,y2:T+H+4,class:'ax'},s);txt(s,x,T+H+18,String(r),'tk m');});
+  txt(s,L+W/2,330-6,'árbol (ronda de entrenamiento)','tk m');
+  txt(s,L,T-6,'error RMSE (atenciones)','tk');
+  el('line',{x1:560,x2:584,y1:30,y2:30,class:'cl-train'},s);txt(s,590,34,'entrenamiento','tk');
+  el('line',{x1:560,x2:584,y1:48,y2:48,class:'cl-val'},s);txt(s,590,52,'validación','tk');
+  trEls.best=el('line',{class:'bestline',visibility:'hidden'},s);
+  trEls.bestT=txt(s,0,0,'mejor árbol de esta reproducción: '+TR.best_local,'tk',{visibility:'hidden'});
+  trEls.pT=el('path',{class:'cl-train'},s);trEls.pV=el('path',{class:'cl-val'},s);
+  trEls.dT=el('circle',{r:4,fill:'var(--user)'},s);trEls.dV=el('circle',{r:4,fill:'var(--gis)'},s);
+  $('tr-curve-note').textContent='Curva reproducida con los mismos datos, parámetros y partición. En la VPS la parada ocurrió en el árbol '+TR.best_vps+' y esta reproducción paró en el '+TR.best_local+' (no investigué la diferencia: versiones o hilos de cálculo). El modelo final usa los '+TR.best_vps+' árboles reales.';
+}
+function curveDraw(f){
+  const n=TR.rmse_val.length,i=Math.max(1,Math.round(f*(n-1))),g=trEls.g;
+  const X=k=>g.L+g.W*(k*TR.step)/(TR.rounds-1),Y=v=>g.T+g.H*(1-Math.min(v,g.ymax)/g.ymax);
+  const path=a=>a.slice(0,i+1).map((v,k)=>(k?'L':'M')+X(k).toFixed(1)+' '+Y(v).toFixed(1)).join('');
+  trEls.pT.setAttribute('d',path(TR.rmse_train));trEls.pV.setAttribute('d',path(TR.rmse_val));
+  trEls.dT.setAttribute('cx',X(i));trEls.dT.setAttribute('cy',Y(TR.rmse_train[i]));
+  trEls.dV.setAttribute('cx',X(i));trEls.dV.setAttribute('cy',Y(TR.rmse_val[i]));
+  const r=f>=1?TR.rounds:Math.min(i*TR.step+1,TR.rounds),reached=r>=TR.best_local,bx=g.L+g.W*(TR.best_local-1)/(TR.rounds-1);
+  if(reached){trEls.best.setAttribute('x1',bx);trEls.best.setAttribute('x2',bx);trEls.best.setAttribute('y1',g.T);trEls.best.setAttribute('y2',g.T+g.H);trEls.bestT.setAttribute('x',bx-8);trEls.bestT.setAttribute('y',g.T+g.H-8);trEls.bestT.setAttribute('class','tk e');}
+  trEls.best.setAttribute('visibility',reached?'visible':'hidden');trEls.bestT.setAttribute('visibility',reached?'visible':'hidden');
+  const fase=r>=TR.rounds?'50 rondas sin mejorar la validación: parada temprana':reached?'la validación ya no mejora':'aprendiendo: el error baja en ambas curvas';
+  $('tr-read').innerHTML='árbol <b>'+r+'</b> de '+TR.rounds+' · entrenamiento <b>'+nfmt(TR.rmse_train[i])+'</b> · validación <b>'+nfmt(TR.rmse_val[i])+'</b> · '+fase;
+}
+function trImp(){
+  const s=svgBox('tr-imp',760,330),ent=Object.entries(TR.importance),mx=0.5,L=130,W=560;
+  ent.forEach(([k,v],i)=>{const y=14+i*31;txt(s,L-10,y+16,k,'tl',{style:'text-anchor:end'});el('rect',{x:L,y:y,width:Math.max(2,W*v/mx),height:22,rx:4,class:'bar'},s);txt(s,L+W*v/mx+8,y+16,pct(v,1),'tk');});
+  const top3=ent.slice(0,3).reduce((a,[,v])=>a+v,0);
+  $('tr-imp-note').textContent='Tres variables de los meses recientes (último mes, media de 3 meses y media exponencial) suman el '+pct(top3,0)+' del peso. La estacionalidad (mismo mes del año pasado, número de mes) pesa menos del 1 %. Importancia de la reproducción local, por ganancia.';
+}
+const SERS=[['NAC','Total nacional'],['LIMA METROPOLITANA|I','Lima Metropolitana · nivel I'],['CAJAMARCA|I','Cajamarca · nivel I'],['PIURA|I','Piura · nivel I']];
+function trPred(key){
+  const d=key==='NAC'?{actual:TR.national.atenciones_mensual,pred:TR.national.prediction,naive:TR.national.naive}:TR.series[key];
+  const s=svgBox('tr-pred',760,300),L=70,R=36,T=18,B=40,W=760-L-R,H=300-T-B,all=[...d.actual,...d.pred,...d.naive];
+  const lo=Math.min(...all),hi=Math.max(...all),pad=(hi-lo)*0.12||1,y0=lo-pad,y1=hi+pad;
+  const X=i=>L+W*i/(TR.months.length-1),Y=v=>T+H*(1-(v-y0)/(y1-y0));
+  for(let k=0;k<=3;k++){const v=y0+(y1-y0)*k/3,y=Y(v);el('line',{x1:L,x2:L+W,y1:y,y2:y,class:'gr'},s);txt(s,L-8,y+4,fm(v),'tk e');}
+  TR.months.forEach((m,i)=>txt(s,X(i),T+H+20,m,'tk m'));
+  const line=(a,c)=>a.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)).join('');
+  el('path',{d:line(d.naive),class:'cl-naive'},s);el('path',{d:line(d.actual),class:'cl-real'},s);el('path',{d:line(d.pred),class:'cl-model'},s);
+  [['real','cl-real',70],['modelo','cl-model',150],['naive (mes anterior)','cl-naive',240]].forEach(([l,c,x])=>{el('line',{x1:L+x,x2:L+x+22,y1:10,y2:10,class:c},s);txt(s,L+x+28,14,l,'tk');});
+  const err=(a,b)=>a.reduce((q,v,i)=>q+Math.abs(v-b[i]),0)/a.reduce((q,v)=>q+v,0);
+  $('tr-pred-note').textContent=(key==='NAC'?'Sobre el total nacional el error del modelo es ':'En esta serie el error (WAPE) del modelo es ')+pct(err(d.actual,d.pred),1)+' frente a '+pct(err(d.actual,d.naive),1)+' del naive.'+(key==='NAC'?' Es menor que el oficial (5,26 %), que se mide serie por serie y mes por mes, porque al sumar series los errores se compensan en parte.':key.startsWith('LIMA')?' Es la serie más grande: pesa mucho en el error global.':'')+(key!=='NAC'&&err(d.actual,d.pred)>err(d.actual,d.naive)?' Aquí el naive le gana al modelo: es un punto débil real que conviene decir en la presentación.':'');
+  document.querySelectorAll('#tr-sers button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===key)));
+}
+function trParams(){
+  const rows=[['learning_rate',TR.params.learning_rate],['max_depth',TR.params.max_depth],['subsample',TR.params.subsample],['colsample_bytree',TR.params.colsample_bytree],['min_child_weight',TR.params.min_child_weight],['reg_lambda',TR.params.reg_lambda],['n_estimators (tope)',TR.params.n_estimators],['parada temprana',TR.early_stopping_rounds+' rondas sin mejorar'],['árboles finales (VPS)',TR.best_vps]];
+  $('tr-params').replaceChildren(...rows.map(([k,v])=>{const tr=document.createElement('tr');const a=document.createElement('td'),b=document.createElement('td');a.textContent=k;b.textContent=String(v).replace('.',',');tr.append(a,b);return tr;}));
+}
+function trPlay(){trFrac=0;trPlaying=true;$('tr-play').textContent='Pausar';}
+function trTick(dt){trFrac=Math.min(1,trFrac+dt/9);curveDraw(trFrac);if(trFrac>=1){trPlaying=false;$('tr-play').textContent='Repetir';}}
+function initTrain(){
+  if(trReady)return;trReady=true;
+  TR=JSON.parse($('train-data').textContent);
+  trTiles();trSplit();curveSetup();trImp();trParams();
+  const sg=$('tr-sers');SERS.forEach(([k,l])=>{const b=document.createElement('button');b.type='button';b.dataset.k=k;b.textContent=l;b.setAttribute('aria-pressed','false');b.addEventListener('click',()=>trPred(k));sg.appendChild(b);});
+  trPred('NAC');
+  $('tr-play').addEventListener('click',()=>{if(trPlaying){trPlaying=false;$('tr-play').textContent='Reanudar';}else if(trFrac>=1||trFrac===0){trPlay();}else{trPlaying=true;$('tr-play').textContent='Pausar';}});
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches){trFrac=1;curveDraw(1);$('tr-play').textContent='Repetir';}
+  else trPlay();
+}
+
+/* ---------- Chat con el agente ---------- */
+let chReady=false,chOnline=false;
+const CH_EX=['¿Qué regiones existen?','¿Cuántas atenciones hubo en Lima en 2019?','¿Cómo evolucionaron las atenciones por año en Piura?','¿Qué porcentaje de las atenciones corresponde a mujeres?','¿Cuántas atenciones habrá en los próximos 3 meses en Cusco?','Reparte 40 profesionales entre Piura, Cusco y Loreto','Hazme un cuadro de atenciones por año y sexo','Cuadro de atenciones por región y grupo de edad en 2024','¿Cómo se evalúa el modelo?'];
+const CH_STEPS=[['q','Pregunta'],['ag','Agente'],['tl','Herramientas'],['an','Respuesta']];
+function chTrace(state,tools){
+  const t=$('c-trace');t.textContent='';
+  CH_STEPS.forEach(([k,l],i)=>{
+    if(i)t.appendChild(Object.assign(document.createElement('span'),{className:'ar',textContent:'→'}));
+    const n=document.createElement('span');n.className='tn '+(state[k]||'');
+    n.textContent=(k==='tl'&&tools&&tools.length)?'Herramientas: '+tools.join(', '):l;t.appendChild(n);
+  });
+}
+function chText(d,text){
+  /* **negrita** sin innerHTML: lo que devuelve el LLM nunca se interpreta como HTML */
+  text.split('**').forEach((part,i)=>{
+    if(!part)return;
+    if(i%2){const b=document.createElement('b');b.textContent=part;d.appendChild(b);}
+    else d.appendChild(document.createTextNode(part));
+  });
+}
+function chAdd(cls,text){
+  const d=document.createElement('div');d.className='cm '+cls;chText(d,text);
+  const g=$('c-log');g.appendChild(d);g.scrollTop=g.scrollHeight;return d;
+}
+function chBars(rows,title,pct){
+  const e=Object.entries(rows).slice(0,24);if(e.length<2)return null;
+  const mx=Math.max(...e.map(x=>Number(x[1])))||1;
+  const box=document.createElement('div');box.style.marginTop='10px';
+  const h=document.createElement('div');h.className='note';h.textContent=title;box.appendChild(h);
+  e.forEach(([k,v])=>{
+    const r=document.createElement('div');r.className='cbar';
+    const a=document.createElement('span');a.textContent=k;
+    const w=document.createElement('span');const b=document.createElement('b');b.style.width=Math.max(2,100*v/mx)+'%';w.appendChild(b);
+    const c=document.createElement('span');c.textContent=nfmt(v)+(pct&&pct[k]!=null?'  ·  '+pct[k]+' %':'');
+    r.append(a,w,c);box.appendChild(r);
+  });
+  return box;
+}
+
+function chPct(x){return Number(x).toFixed(1).replace('.',',')+' %';}
+function chCsvDownload(c){
+  const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
+  const rows=[[c.filas_por].concat(c.columnas,['TOTAL'])];
+  c.filas.forEach(f=>rows.push([f.etiqueta].concat(c.columnas.map(k=>f.valores[k]),[f.total])));
+  rows.push(['TOTAL'].concat(c.columnas.map(k=>c.total_columnas[k]),[c.total_general]));
+  const txt='\uFEFF'+rows.map(r=>r.map(q).join(';')).join('\r\n');
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));
+  a.download='cuadro_'+c.filas_por+'_'+c.columnas_por+'.csv';
+  document.body.appendChild(a);a.click();a.remove();
+}
+function chTable(c){
+  const box=document.createElement('div');
+  const cap=document.createElement('div');cap.className='note';cap.textContent=c.titulo+' · cada celda muestra atenciones y su % dentro de la fila';box.appendChild(cap);
+  const wrap=document.createElement('div');wrap.className='tbl';
+  const tb=document.createElement('table');
+  const th=document.createElement('thead'),hr=document.createElement('tr');
+  [({anio:'Año',mes:'Mes',region:'Región',nivel:'Nivel'})[c.filas_por]||c.filas_por].concat(c.columnas,['TOTAL']).forEach((t,i)=>{const e=document.createElement('th');e.textContent=t;if(i)e.className='n';hr.appendChild(e);});
+  th.appendChild(hr);tb.appendChild(th);
+  const body=document.createElement('tbody');
+  c.filas.forEach(f=>{
+    const r=document.createElement('tr');
+    const a=document.createElement('td');a.textContent=f.etiqueta;r.appendChild(a);
+    c.columnas.forEach(k=>{
+      const d=document.createElement('td');d.className='n';d.textContent=nfmt(f.valores[k]);
+      const s=document.createElement('small');s.textContent=chPct(f.pct_fila[k]);d.appendChild(s);r.appendChild(d);
+    });
+    const t=document.createElement('td');t.className='n';t.textContent=nfmt(f.total);r.appendChild(t);
+    body.appendChild(r);
+  });
+  tb.appendChild(body);
+  const ft=document.createElement('tfoot'),fr=document.createElement('tr');
+  const l=document.createElement('td');l.textContent='TOTAL';fr.appendChild(l);
+  c.columnas.forEach(k=>{
+    const d=document.createElement('td');d.className='n';d.textContent=nfmt(c.total_columnas[k]);
+    const s=document.createElement('small');s.textContent=chPct(c.pct_columnas[k]);d.appendChild(s);fr.appendChild(d);
+  });
+  const g=document.createElement('td');g.className='n';g.textContent=nfmt(c.total_general);fr.appendChild(g);
+  ft.appendChild(fr);tb.appendChild(ft);wrap.appendChild(tb);box.appendChild(wrap);
+  if(c.filas_omitidas){const n=document.createElement('div');n.className='note';n.textContent='Se muestran las primeras filas; faltan '+c.filas_omitidas+' más.';box.appendChild(n);}
+  const act=document.createElement('div');act.className='tact';
+  const b=document.createElement('button');b.type='button';b.textContent='Descargar CSV';b.addEventListener('click',()=>chCsvDownload(c));
+  act.appendChild(b);box.appendChild(act);
+  return box;
+}
+function chList(title,rows){
+  const d=document.createElement('div');const b=document.createElement('b');b.textContent=title;d.appendChild(b);
+  Object.entries(rows||{}).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>{const p=document.createElement('p');p.textContent=k+' · '+chPct(v);d.appendChild(p);});
+  return d;
+}
+async function chIndicators(){
+  const note=$('c-ind-note');
+  if(!chOnline){note.textContent='Los indicadores se calculan en la API con los datos reales. Sin conexión no se muestran; abre el visualizador por /flow.';return;}
+  try{
+    const headers={};const k=$('c-key').value;if(k)headers['X-API-Key']=k;
+    const res=await fetch('/data/overview',{headers});
+    const d=await res.json();
+    if(!res.ok)throw new Error(typeof d.detail==='string'?d.detail:'Error '+res.status);
+    const tiles=[['ATENCIONES EN EL PERIODO',nfmt(d.total),d.periodo],['REGIONES · SERIES',d.n_regiones+' · '+(d.n_series??'—'),'región × nivel de establecimiento']];
+    if(d.cagr_pct!=null)tiles.push(['CRECIMIENTO ANUAL COMPUESTO',chPct(d.cagr_pct),'entre '+d.cagr_entre]);
+    if(d.concentracion_top3_regiones_pct!=null)tiles.push(['TRES REGIONES CONCENTRAN',chPct(d.concentracion_top3_regiones_pct),'del total histórico']);
+    const kp=$('c-kpis');kp.textContent='';
+    tiles.forEach(([a,b,c])=>{const t=document.createElement('div');t.className='tile';const s=document.createElement('small');s.textContent=a;const st=document.createElement('strong');st.textContent=b;const n=document.createElement('small');n.textContent=c;t.append(s,st,n);kp.appendChild(t);});
+    const inc=d.anios_incompletos||{};
+    const years={};Object.entries(d.por_anio).forEach(([y,v])=>{years[inc[y]?y+' ('+inc[y]+' meses)':y]=v;});
+    const yb=chBars(years,'Atenciones por año',null);const rb=chBars(d.top_regiones,'Regiones con más atenciones',d.participacion_regiones_pct);
+    $('c-ind-year').replaceChildren(...(yb?[yb]:[]));$('c-ind-reg').replaceChildren(...(rb?[rb]:[]));
+    const more=$('c-ind-more');more.textContent='';
+    [['POR NIVEL DE ESTABLECIMIENTO',d.niveles_pct],['POR SEXO',d.sexo_pct],['POR GRUPO DE EDAD',d.edad_pct],['SERVICIOS PRINCIPALES',d.servicios_pct]].forEach(([t,r])=>{if(r&&Object.keys(r).length)more.appendChild(chList(t,r));});
+    note.textContent=Object.keys(inc).length?'Los años con meses incompletos no son comparables con un año completo. Ahora pregunta o pide un cuadro estadístico.':'Ahora pregunta sobre estos datos o pide un cuadro estadístico.';
+  }catch(e){note.textContent='No se pudieron cargar los indicadores: '+e.message;}
+}
+
+function chCharts(results){
+  const out=[];
+  (results||[]).forEach(r=>{
+    const d=r.data||{};
+    if(r.tool==='cuadro_estadistico'&&d.cuadro)out.push(chTable(d.cuadro));
+    if(r.tool==='consultar_historico'&&d.filas)out.push(chBars(d.filas,'Atenciones históricas por '+d.agrupado_por,d.participacion_pct));
+    if(r.tool==='pronosticar_atenciones'&&d.total_por_mes)out.push(chBars(d.total_por_mes,'Pronóstico de atenciones por mes'));
+    if(r.tool==='optimizar_asignacion'&&d.por_region){const o={};d.por_region.forEach(x=>o[x.region]=x.profesionales);out.push(chBars(o,'Profesionales asignados por región'));}
+  });
+  return out.filter(Boolean);
+}
+/* Sin conexión solo se responde con cifras del informe real de la última corrida (nada inventado). */
+function chOffline(q){
+  const t=q.toLowerCase(),m=TR.metrics,b=TR.baselines;
+  const pc=x=>(x*100).toFixed(2).replace('.',',')+' %';
+  if(/evalúa|evalua|modelo|wape|error|precis/.test(t))
+    return 'Informe de la última corrida real (sin conexión a la API): el modelo champion v4 tiene un WAPE de '+pc(m.wape)+' sobre los últimos 6 meses retenidos (2025-07 a 2025-12), frente a '+pc(b.naive)+' del baseline naive y '+pc(b.seasonal_naive)+' del naive estacional. R² = '+m.r2.toFixed(3).replace('.',',')+'. Punto débil: en Lima Metropolitana nivel I el naive le gana al modelo.';
+  if(/lima/.test(t)&&/prono|próxim|proxim|predic|habrá|habra/.test(t))
+    return 'Sin conexión no puedo consultar al modelo. Del informe de la última corrida, en Lima Metropolitana nivel I el modelo erró más que el naive en el periodo de prueba (WAPE 10,4 % frente a 7,6 %).';
+  return 'Estás sin conexión a la API, así que no puedo consultar datos ni al modelo, y no voy a inventar cifras. Abre el túnel y entra por http://127.0.0.1:8011/flow (comando en la guía) para preguntar con datos reales. Sin conexión solo respondo sobre la evaluación del modelo, con las cifras del informe de la última corrida.';
+}
+async function chAsk(text){
+  if(text.trim().length<3)return;
+  chAdd('me',text);$('c-q').value='';$('c-send').disabled=true;
+  const st={q:'done',ag:'act'};chTrace(st);
+  const wait=chAdd('','Consultando…');
+  try{
+    if(!chOnline){await new Promise(r=>setTimeout(r,500));wait.remove();chAdd('off',chOffline(text));chTrace({q:'done',ag:'done',tl:'',an:'done'});return;}
+    const headers={'Content-Type':'application/json'};const k=$('c-key').value;if(k)headers['X-API-Key']=k;
+    const t0=performance.now();
+    const res=await fetch('/agent/ask',{method:'POST',headers,body:JSON.stringify({question:text})});
+    let body={};try{body=await res.json();}catch(_){}
+    wait.remove();
+    if(!res.ok){
+      const msg=typeof body.detail==='string'?body.detail:'Error '+res.status;
+      chAdd('err',res.status===503?msg+' (el LLM está saturado; reintenta en un minuto).':msg);
+      chTrace({q:'done',ag:'done',tl:'fail',an:'fail'});return;
+    }
+    const tools=[...new Set(body.tools_used||[])];
+    const m=chAdd('',body.answer||'(sin respuesta)');
+    chCharts(body.results).forEach(c=>m.appendChild(c));
+    const g=document.createElement('div');g.className='tg';
+    const s0=document.createElement('span');s0.textContent=(body.cached?'caché · ':'')+(body.seconds!=null?body.seconds:((performance.now()-t0)/1000).toFixed(1))+' s · '+(body.rounds||0)+' ronda(s)';g.appendChild(s0);
+    tools.forEach(n=>{const s=document.createElement('span');s.textContent=n;g.appendChild(s);});
+    m.appendChild(g);
+    chTrace({q:'done',ag:'done',tl:tools.length?'done':'',an:'done'},tools);
+  }catch(e){
+    wait.remove();chAdd('err','No se pudo conectar con la API: '+e.message);chTrace({q:'done',ag:'done',tl:'fail',an:'fail'});
+  }finally{$('c-send').disabled=false;}
+}
+async function chProbe(){
+  const s=$('c-stat'),t=$('c-stat-t');
+  if(!/^https?:$/.test(location.protocol)){chOnline=false;s.className='cstat off';t.textContent='Sin conexión · abierto como archivo local';$('c-ind-note').textContent='Los indicadores se calculan en la API con los datos reales; abre el visualizador por /flow para verlos.';$('c-note').textContent='Para preguntar con datos reales abre el túnel y entra a http://127.0.0.1:8011/flow. Aquí solo respondo sobre la evaluación del modelo con las cifras del informe.';return;}
+  try{
+    const c=new AbortController();const to=setTimeout(()=>c.abort(),4000);
+    const r=await fetch('/health',{signal:c.signal});clearTimeout(to);
+    const d=await r.json();
+    chOnline=r.ok&&d.status==='ok';
+    s.className='cstat '+(chOnline?'on':'off');
+    t.textContent=chOnline?('Conectado a la API · modelo '+(d.model_loaded?('v'+d.model_version):'sin cargar')):'La API respondió con error';
+  }catch(_){chOnline=false;s.className='cstat off';t.textContent='Sin conexión a la API';}
+  $('c-note').textContent=chOnline?'Las respuestas salen del agente real. Si el LLM gratuito está saturado puede tardar o devolver un aviso; reintenta pasado un minuto.':'No hay API en esta dirección: se responde solo con cifras del informe de la última corrida.';
+  chIndicators();
+}
+function initChat(){
+  if(chReady)return;chReady=true;
+  if(!TR)TR=JSON.parse($('train-data').textContent);
+  const ch=$('c-chips');
+  CH_EX.forEach(x=>{const b=document.createElement('button');b.type='button';b.textContent=x;b.addEventListener('click',()=>chAsk(x));ch.appendChild(b);});
+  const k=$('c-key');try{k.value=sessionStorage.getItem('sis_key')||'';}catch(_){}
+  k.addEventListener('change',()=>{try{sessionStorage.setItem('sis_key',k.value);}catch(_){}});
+  $('c-form').addEventListener('submit',e=>{e.preventDefault();chAsk($('c-q').value);});
+  $('c-q').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();chAsk($('c-q').value);}});
+  chTrace({});chProbe();
+}
+
+
+/* ---------- Exposición 15 min ---------- */
+let plReady=false;
+const PLAN=[
+ {t:'Problema y público',m:1.5,v:'arch',vl:'Arquitectura',msg:'Queremos anticipar cuántas atenciones habrá cada mes por región y nivel de establecimiento, para planificar personal.',dato:'74,6 M de filas en 14 archivos (2017-2025) → 75 series mensuales.',deja:'Qué se predice, con qué datos y para quién.'},
+ {t:'Del push al agente',m:2.5,v:'arch',vl:'Arquitectura',msg:'Un push dispara la calidad, el entrenamiento en la VPS, el registro del modelo, la API y el agente, todo sin pasos manuales.',dato:'El despliegue completo tarda unos 27 min: se muestra animado, no en vivo.',deja:'El flujo es automático y auditable. Mostrar el escenario «Despliegue completo».'},
+ {t:'Datos y gobierno',m:2,v:'gov',vl:'Gobierno de datos',msg:'Cada dato se puede rastrear hasta su archivo y pasa 11 reglas antes de entrenar.',dato:'11 reglas, todas OK · linaje de 14 zips hasta el champion v4.',deja:'Por qué el modelo es confiable y qué falta (deriva, roles).'},
+ {t:'Entrenamiento y resultado',m:2,v:'train',vl:'Entrenamiento',msg:'El modelo aprende del pasado reciente y supera al método simple.',dato:'WAPE 5,26 % frente a 6,44 % (18,4 % mejor).',deja:'Mostrar la curva y reconocer el punto débil: Lima Metropolitana nivel I.'},
+ {t:'Pruebas integrales',m:1.5,v:'test',vl:'Pruebas integrales',msg:'Hay pruebas en cinco niveles y no se despliega si fallan.',dato:'86 pruebas automáticas · 5 niveles.',deja:'Si sobra tiempo, la escena «Falla y reintento» de la vista Arquitectura (30 s, simulada).'},
+ {t:'Demo del agente',m:3,v:'chat',vl:'Chat con el agente',msg:'El agente elige la herramienta: consulta histórica, pronóstico, reparto de personal o documentos.',dato:'Tres preguntas ya hechas antes de clase (quedan en caché y responden en menos de 1 s).',deja:'Preguntas sugeridas: «¿Cuántas atenciones hubo en Lima en 2019?», «…próximos 3 meses en Cusco?» y «Reparte 40 profesionales…». Abrir el túnel antes.'},
+ {t:'Límites y riesgos',m:1.5,v:'gov',vl:'Gobierno de datos',msg:'Decir con franqueza qué no está resuelto.',dato:'Sin vigilancia automática de deriva · una sola clave compartida · LLM gratuito lento.',deja:'Qué haríamos con más tiempo: autenticación, deriva en el despliegue, pruebas de carga.'},
+ {t:'Cierre',m:1,v:'plan',vl:'Exposición 15 min',msg:'Tres conclusiones: flujo automático, dato controlado y modelo que supera al método simple.',dato:'Las tres cifras ya mostradas, sin añadir nuevas.',deja:'Abrir a preguntas; el informe técnico es el respaldo.'}
+];
+let plSel=0;
+function plShow(i){
+  plSel=i;
+  document.querySelectorAll('#p-tl button').forEach((b,k)=>b.setAttribute('aria-pressed',String(k===i)));
+  const s=PLAN[i];let t0=0;for(let k=0;k<i;k++)t0+=PLAN[k].m;
+  const mm=x=>{const a=Math.floor(x),b=Math.round((x-a)*60);return a+':'+String(b).padStart(2,'0');};
+  const box=$('p-seg');box.textContent='';
+  const h3=document.createElement('h3');h3.textContent=(i+1)+'. '+s.t+' · '+mm(t0)+' a '+mm(t0+s.m);box.appendChild(h3);
+  [['MENSAJE ÚNICO',s.msg],['CIFRAS A CITAR',s.dato],['QUÉ DEBE QUEDAR',s.deja]].forEach(([k,v])=>{
+    const r=document.createElement('div');r.className='row';
+    const b=document.createElement('b');b.textContent=k;const d=document.createElement('div');d.textContent=v;
+    r.append(b,d);box.appendChild(r);
+  });
+  if(s.v!=='plan'){
+    const go=document.createElement('button');go.type='button';go.textContent='Abrir la vista «'+s.vl+'»';
+    go.addEventListener('click',()=>setView(s.v));box.appendChild(go);
+  }
+}
+function initPlan(){
+  if(plReady)return;plReady=true;
+  const tl=$('p-tl');
+  PLAN.forEach((s,i)=>{
+    const b=document.createElement('button');b.type='button';b.style.setProperty('--w',s.m);
+    b.setAttribute('aria-pressed','false');
+    b.append(document.createTextNode(s.t));
+    const sm=document.createElement('small');sm.textContent=String(s.m).replace('.',',')+' min';b.appendChild(sm);
+    b.addEventListener('click',()=>plShow(i));tl.appendChild(b);
+  });
+  plShow(0);
+}
+
+function setView(v){
+  document.body.dataset.view=v;
+  document.querySelectorAll('[data-view-btn]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.viewBtn===v)));
+  if(v==='train')initTrain();
+  if(v==='chat')initChat();
+  if(v==='plan')initPlan();
+  last=performance.now();
+}
+document.querySelectorAll('[data-view-btn]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.viewBtn)));
+document.body.dataset.view='arch';
+
+/* ---------- Arranque ---------- */
+startScenario(0);
+show('reg');
+for(let i=0;i<40;i++)step(0.05);
+render();
+if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)setRunning(false);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

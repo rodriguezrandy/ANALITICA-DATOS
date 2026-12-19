@@ -57,6 +57,8 @@ class AskResponse(BaseModel):
     answer: str
     tools_used: list[str]
     rounds: int
+    seconds: float = 0.0
+    cached: bool = False
     results: list[dict[str, object]] = Field(
         default_factory=list, description="Salida estructurada de cada herramienta"
     )

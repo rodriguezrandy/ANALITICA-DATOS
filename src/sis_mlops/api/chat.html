@@ -37,6 +37,7 @@
 <body>
 <header>
   <h1>Asistente de decisión del SIS</h1>
+  <p style="margin:2px 0 0;font-size:13px"><a href="/ops" style="color:var(--accent);text-decoration:none">Centro de control: flujo, modelo y gobierno →</a></p>
   <p>Pregunta por atenciones pasadas, pronósticos, reparto de profesionales o cómo funciona el modelo.
      <input id="key" class="key" type="password" placeholder="API key (si el servicio la exige)" autocomplete="off"></p>
 </header>
@@ -118,8 +119,9 @@ async function ask() {
     if (!res.ok) { add("err", typeof body.detail === "string" ? body.detail : "Error " + res.status); return; }
     const m = add("", body.answer);
     charts(body.results || []).forEach(c => m.appendChild(c));
-    if (body.tools_used.length) {
+    if (body.tools_used.length || body.seconds != null) {
       const t = document.createElement("div"); t.className = "tools";
+      const s0 = document.createElement("span"); s0.className = "tag"; s0.textContent = (body.cached ? "caché · " : "") + body.seconds + " s"; t.appendChild(s0);
       [...new Set(body.tools_used)].forEach(n => { const s = document.createElement("span"); s.className = "tag"; s.textContent = n; t.appendChild(s); });
       m.appendChild(t);
     }

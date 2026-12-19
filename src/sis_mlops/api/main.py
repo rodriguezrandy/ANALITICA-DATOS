@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 
 from sis_mlops import __version__
+from sis_mlops.api.ops import build_summary, run_smoke
 from sis_mlops.api.schemas import (
     AskRequest,
     AskResponse,
@@ -101,7 +102,7 @@ def create_app(
 
         try:
             if "agent" not in state:
-                state["agent"] = build_agent(config, settings, ProjectPaths(config), service)
+                state["agent"] = build_agent(config, settings, service.paths, service)
             result = state["agent"].ask(request.question)  # type: ignore[attr-defined]
         except (ModelNotFoundError, LLMUnavailableError) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -117,12 +118,68 @@ def create_app(
             answer=result.answer,
             tools_used=[c["tool"] for c in result.tool_calls],
             rounds=result.rounds,
+            seconds=result.seconds,
+            cached=result.cached,
             results=results,
         )
+
+    @app.get("/data/overview", tags=["asistente"], dependencies=[Depends(require_api_key)])
+    def data_overview() -> dict[str, object]:
+        """Indicadores de contexto (totales, tendencia y composición) para mostrar antes de preguntar."""
+        from sis_mlops.assistant.factory import build_tools
+
+        try:
+            if "tools" not in state:
+                agent = state.get("agent")
+                state["tools"] = agent.tools if agent is not None else build_tools(config, service.paths, service)  # type: ignore[attr-defined]
+            return state["tools"].indicadores()  # type: ignore[attr-defined,no-any-return]
+        except ModelNotFoundError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except SisMlopsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/chat", response_class=HTMLResponse, include_in_schema=False)
     def chat_page() -> HTMLResponse:
         """Interfaz web de chat para el usuario final (la página en sí no contiene secretos)."""
         return HTMLResponse((Path(__file__).parent / "chat.html").read_text(encoding="utf-8"))
+
+    @app.get("/flow", response_class=HTMLResponse, include_in_schema=False)
+    def flow_page() -> HTMLResponse:
+        """Visualizador del flujo completo (arquitectura, medallón, entrenamiento) con el chat integrado."""
+        page = ProjectPaths(config).root / "docs" / "orquestacion_sis_mlops.html"
+        try:
+            return HTMLResponse(page.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="Visualizador no disponible en este despliegue") from exc
+
+    @app.get("/ops", response_class=HTMLResponse, include_in_schema=False)
+    def ops_page() -> HTMLResponse:
+        """Centro de control: flujo, modelo, gobierno y salud en una sola pantalla."""
+        return HTMLResponse((Path(__file__).parent / "ops.html").read_text(encoding="utf-8"))
+
+    @app.get("/ops/summary", tags=["operación"], dependencies=[Depends(require_api_key)])
+    def ops_summary() -> dict[str, object]:
+        return build_summary(config, service.paths, service)
+
+    @app.get("/ops/smoke", tags=["operación"], dependencies=[Depends(require_api_key)])
+    def ops_smoke(llm: bool = False) -> dict[str, object]:
+        """Pruebas de humo en vivo. Con ``llm=true`` hace además una llamada mínima al modelo de lenguaje."""
+        from sis_mlops.assistant.factory import build_backend, load_or_build_index
+
+        paths = service.paths
+
+        def search_docs() -> str:
+            hits = load_or_build_index(config, paths).search("WAPE", 2, config.assistant.min_score)
+            if not hits:
+                raise SisMlopsError("el índice de documentos no devolvió resultados")
+            return f"{len(hits)} fragmentos recuperados"
+
+        def llm_ping() -> str:
+            reply = build_backend(config, settings).complete(
+                "Responde solo OK.", [{"role": "user", "content": "ping"}], []
+            )
+            return f"respondió: {reply.text[:30] or '(sin texto)'}"
+
+        return run_smoke(config, paths, service, search_docs, llm_ping if llm else None)
 
     return app

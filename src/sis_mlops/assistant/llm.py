@@ -37,6 +37,7 @@ class ToolCall:
 class LLMResponse:
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
+    raw: list[dict[str, Any]] | None = None  # bloques originales del proveedor (Claude: razonamiento + firma)
 
 
 class LLMBackend(Protocol):
@@ -44,14 +45,25 @@ class LLMBackend(Protocol):
 
 
 class AnthropicBackend:
-    def __init__(self, api_key: str | None, model: str, max_tokens: int, client: Any = None) -> None:
+    """Claude por el SDK oficial. Conserva los bloques de razonamiento entre llamadas a herramientas."""
+
+    def __init__(
+        self,
+        api_key: str | None,
+        model: str,
+        max_tokens: int,
+        client: Any = None,
+        effort: str | None = None,
+        timeout_seconds: float = 20.0,
+        retries: int = 2,
+    ) -> None:
         if client is None:
             if not api_key:
                 raise SisMlopsError("Falta ANTHROPIC_API_KEY (defínala en .env o como variable de entorno)")
             import anthropic
 
-            client = anthropic.Anthropic(api_key=api_key)
-        self.client, self.model, self.max_tokens = client, model, max_tokens
+            client = anthropic.Anthropic(api_key=api_key, timeout=timeout_seconds, max_retries=retries)
+        self.client, self.model, self.max_tokens, self.effort = client, model, max_tokens, effort
 
     @staticmethod
     def _convert(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -60,6 +72,9 @@ class AnthropicBackend:
             if m["role"] == "user":
                 out.append({"role": "user", "content": m["content"]})
             elif m["role"] == "assistant":
+                if m.get("raw"):  # bloques tal como los devolvió el modelo (incluye el razonamiento y su firma)
+                    out.append({"role": "assistant", "content": m["raw"]})
+                    continue
                 blocks: list[dict[str, Any]] = [{"type": "text", "text": m["text"]}] if m.get("text") else []
                 blocks += [
                     {"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["input"]}
@@ -73,17 +88,36 @@ class AnthropicBackend:
                 out.append({"role": "user", "content": results})
         return out
 
+    @staticmethod
+    def _is_transient(exc: Exception) -> bool:
+        import anthropic
+
+        return isinstance(exc, anthropic.APIConnectionError | anthropic.RateLimitError | anthropic.InternalServerError)
+
     def complete(self, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
-        response = self.client.messages.create(
-            model=self.model,
-            max_tokens=self.max_tokens,
-            system=system,
-            tools=tools,
-            messages=self._convert(messages),
-        )
+        params: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "system": system,
+            "tools": tools,
+            "messages": self._convert(messages),
+        }
+        if self.effort:
+            params["output_config"] = {"effort": self.effort}  # menor esfuerzo = respuestas más rápidas y baratas
+        try:
+            response = self.client.messages.create(**params)
+        except Exception as exc:
+            if self._is_transient(exc):  # el SDK ya reintentó; aquí el servicio sigue sin responder
+                raise LLMUnavailableError(
+                    f"Claude no está disponible ahora ({type(exc).__name__}). Intente de nuevo en un minuto."
+                ) from exc
+            if hasattr(exc, "status_code"):
+                raise SisMlopsError(f"Claude respondió {exc.status_code}: {getattr(exc, 'message', exc)}") from exc
+            raise
         text = "".join(b.text for b in response.content if b.type == "text").strip()
         calls = [ToolCall(b.id, b.name, dict(b.input)) for b in response.content if b.type == "tool_use"]
-        return LLMResponse(text, calls)
+        raw = [b.model_dump(mode="json", exclude_none=True) for b in response.content]
+        return LLMResponse(text, calls, raw)
 
 
 RETRY_STATUS = {429, 500, 502, 503, 504}  # saturación o error temporal del proveedor
@@ -97,14 +131,17 @@ class OpenAICompatBackend:
         model: str,
         max_tokens: int,
         http_client: Any = None,
-        retries: int = 4,
-        backoff_seconds: float = 3.0,
+        retries: int = 2,
+        backoff_seconds: float = 2.0,
+        timeout_seconds: float = 20.0,
     ) -> None:
         self.retries, self.backoff = retries, backoff_seconds
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model, self.max_tokens = model, max_tokens
         self.headers = {"Authorization": f"Bearer {api_key or 'none'}", "Content-Type": "application/json"}
-        self.http = http_client or httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0))
+        self.http = http_client or httpx.Client(
+            timeout=httpx.Timeout(timeout_seconds, connect=min(10.0, timeout_seconds))
+        )
 
     @staticmethod
     def _convert(system: str, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -180,3 +217,17 @@ class OpenAICompatBackend:
                 )
             )
         return LLMResponse((message.get("content") or "").strip(), calls)
+
+
+class FallbackBackend:
+    """Prueba el modelo principal y, si no está disponible, el de respaldo (continuidad del servicio)."""
+
+    def __init__(self, primary: LLMBackend, secondary: LLMBackend) -> None:
+        self.primary, self.secondary = primary, secondary
+
+    def complete(self, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
+        try:
+            return self.primary.complete(system, messages, tools)
+        except LLMUnavailableError as exc:
+            logger.warning("Modelo principal no disponible (%s); se usa el de respaldo", exc)
+            return self.secondary.complete(system, messages, tools)

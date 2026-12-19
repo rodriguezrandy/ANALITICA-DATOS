@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Centro de control · SIS MLOps</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b2430; --muted:#667085; --line:#e4e7ec; --accent:#0f6e56; --accent2:#e1f5ee;
+          --ok:#0f6e56; --okbg:#e1f5ee; --warn:#9a6700; --warnbg:#fff4d6; --err:#b42318; --errbg:#fde8e6; --off:#667085; --offbg:#eef0f3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14171c; --card:#1d2229; --ink:#e8ecf1; --muted:#9aa4b2; --line:#2c333c; --accent:#5dcaa5; --accent2:#12332a;
+          --ok:#5dcaa5; --okbg:#12332a; --warn:#f0b429; --warnbg:#3a2f10; --err:#f97066; --errbg:#3d1b18; --off:#9aa4b2; --offbg:#262c34; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); background:var(--card); display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
+  h1 { margin:0; font-size:18px; font-weight:600; }
+  header .sp { flex:1; }
+  a.link, button, input.key { font:inherit; font-size:13px; }
+  a.link { color:var(--accent); text-decoration:none; }
+  button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:6px 12px; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:wait; }
+  input.key { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:8px; padding:5px 8px; width:210px; }
+  nav { display:flex; gap:4px; padding:0 20px; background:var(--card); border-bottom:1px solid var(--line); overflow-x:auto; }
+  nav button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:10px 14px; color:var(--muted); }
+  nav button.on { color:var(--ink); border-bottom-color:var(--accent); font-weight:600; }
+  main { max-width:1100px; margin:0 auto; padding:18px 16px 40px; }
+  section { display:none; } section.on { display:block; }
+  h2 { font-size:15px; margin:22px 0 10px; } h2:first-child { margin-top:0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .flow { display:flex; flex-wrap:wrap; gap:10px; align-items:stretch; }
+  .stage { flex:1 1 150px; min-width:150px; background:var(--card); border:1px solid var(--line); border-top:4px solid var(--off); border-radius:10px; padding:10px 12px; }
+  .stage.ok { border-top-color:var(--ok); } .stage.warn { border-top-color:var(--warn); } .stage.error { border-top-color:var(--err); }
+  .stage b { font-size:13px; display:block; margin-bottom:4px; } .stage span { font-size:12px; color:var(--muted); display:block; line-height:1.45; }
+  .badge { display:inline-block; font-size:11px; padding:1px 8px; border-radius:999px; margin-bottom:6px; background:var(--offbg); color:var(--off); }
+  .badge.ok { background:var(--okbg); color:var(--ok); } .badge.warn { background:var(--warnbg); color:var(--warn); } .badge.error { background:var(--errbg); color:var(--err); }
+  .arch { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; color:var(--muted); }
+  .arch i { font-style:normal; background:var(--accent2); color:var(--accent); padding:3px 9px; border-radius:6px; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; } .kpi small { color:var(--muted); font-size:12px; display:block; } .kpi b { font-size:20px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; } th,td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; } td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .bar { display:flex; align-items:center; gap:8px; font-size:12px; margin:4px 0; } .bar span.l { width:80px; color:var(--muted); } .bar .b { height:14px; border-radius:3px; background:var(--accent); min-width:2px; } .bar .b.dim { background:var(--off); opacity:.6; }
+  .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
+  code { background:var(--offbg); padding:1px 5px; border-radius:4px; font-size:12px; }
+  .err { color:var(--err); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Centro de control · SIS MLOps</h1>
+  <a class="link" href="/chat">Ir al asistente →</a>
+  <span class="sp"></span>
+  <input id="key" class="key" type="password" placeholder="API key (si el servicio la exige)" autocomplete="off">
+  <button id="refresh" class="primary">Actualizar</button>
+</header>
+<nav id="tabs">
+  <button data-t="flow" class="on">Flujo</button>
+  <button data-t="model">Modelo</button>
+  <button data-t="gov">Gobierno de datos</button>
+  <button data-t="health">Pruebas y salud</button>
+  <button data-t="audit">Auditoría</button>
+</nav>
+<main>
+  <div id="msg" class="muted"></div>
+
+  <section id="s-flow" class="on">
+    <h2>Arquitectura de despliegue</h2>
+    <div class="card arch"><i>VS Code</i>→<i>GitHub</i>→<i>CI: ruff · mypy · pytest</i>→<i>VPS (Docker)</i>→<i>MinIO (datos)</i>→<i>Pipeline</i>→<i>Registro champion</i>→<i>API FastAPI</i>→<i>Chat con agente</i></div>
+    <h2>Estado de cada etapa del pipeline</h2>
+    <div class="flow" id="stages"></div>
+    <p class="muted">Cada tarjeta se lee del informe que dejó la última ejecución. Gris = esa etapa aún no ha generado informe.</p>
+  </section>
+
+  <section id="s-model">
+    <h2>Modelo en producción</h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="two">
+      <div><h2>Versiones registradas</h2><div class="card"><table id="versions"></table></div></div>
+      <div><h2>WAPE por versión (menor es mejor)</h2><div class="card" id="vchart"></div><p class="muted" id="rule"></p></div>
+    </div>
+  </section>
+
+  <section id="s-gov">
+    <h2>Linaje de los datos</h2><div class="card" id="lineage"></div>
+    <div class="two">
+      <div><h2>Reglas de calidad (última validación)</h2><div class="card"><table id="checks"></table></div></div>
+      <div><h2>Deriva de datos (PSI)</h2><div class="card" id="drift"></div></div>
+    </div>
+    <h2>Configuración de resiliencia del asistente</h2><div class="card" id="assist"></div>
+    <p class="muted">Diccionario de datos: <code>docs/DICCIONARIO_DATOS.md</code> (también indexado en el RAG).</p>
+  </section>
+
+  <section id="s-health">
+    <h2>Pruebas de humo en vivo</h2>
+    <p class="muted">Ejecutan sobre lo desplegado: modelo, pronóstico, datos, cubo, validación, deriva y RAG. La prueba del LLM hace una llamada mínima.</p>
+    <p><button id="runSmoke" class="primary">Ejecutar pruebas</button> <label class="muted"><input type="checkbox" id="withLlm"> incluir LLM</label></p>
+    <div class="card"><table id="smoke"><tr><td class="muted">Aún no se han ejecutado.</td></tr></table></div>
+  </section>
+
+  <section id="s-audit">
+    <h2>Últimas consultas al agente</h2>
+    <div class="card"><table id="audit"></table></div>
+    <p class="muted">Se guarda pregunta, herramientas usadas, tiempo y estado. No se guardan claves.</p>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const key = $("key"); key.value = sessionStorage.getItem("sis_key") || "";
+key.addEventListener("change", () => sessionStorage.setItem("sis_key", key.value));
+const fmt = n => Number(n).toLocaleString("es-PE");
+const STATUS = {ok:"OK", warn:"Aviso", error:"Error", missing:"Sin datos"};
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function row(cells, head) {
+  const tr = document.createElement("tr");
+  cells.forEach(c => { const td = el(head ? "th" : "td"); if (c instanceof Node) td.appendChild(c); else { td.textContent = c ?? "—"; if (typeof c === "number") td.className = "num"; } tr.appendChild(td); });
+  return tr;
+}
+function badge(status) { return el("span", STATUS[status] || status, "badge " + status); }
+function fill(table, head, rows) { table.replaceChildren(row(head, true), ...rows.map(r => row(r))); }
+async function api(path) {
+  const headers = {}; if (key.value) headers["X-API-Key"] = key.value;
+  const res = await fetch(path, {headers});
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Error " + res.status);
+  return body;
+}
+
+function renderFlow(d) {
+  $("stages").replaceChildren(...d.stages.map(s => {
+    const c = el("div", null, "stage " + s.status);
+    c.append(badge(s.status), el("b", s.label), el("span", s.detail), el("span", s.updated_at ? "Actualizado " + s.updated_at.replace("T", " ").slice(0, 16) + " UTC" : ""));
+    return c;
+  }));
+}
+function bars(target, items, max) {
+  target.replaceChildren(...items.map(([label, value, dim]) => {
+    const r = el("div", null, "bar"); const b = el("span", null, "b" + (dim ? " dim" : "")); b.style.width = Math.max(2, value / max * 55) + "%";
+    r.append(el("span", label, "l"), b, el("span", value.toFixed(4))); return r;
+  }));
+}
+function renderModel(d) {
+  const m = d.model, i = m.info;
+  const kpis = i ? [["Versión champion", "v" + i.version], ["WAPE", i.metrics.wape.toFixed(4)], ["R²", i.metrics.r2.toFixed(4)],
+    ["Mejora vs baseline", (i.improvement_vs_best_baseline * 100).toFixed(1) + " %"], ["Series", i.series], ["Datos hasta", i.history_end],
+    ["Prueba (test)", i.split.test]] : [["Modelo", "no cargado"]];
+  $("kpis").replaceChildren(...kpis.map(([k, v]) => { const x = el("div", null, "kpi"); x.append(el("small", k), el("b", String(v))); return x; }));
+  fill($("versions"), ["Versión", "Estado", "WAPE", "R²", "Fecha (UTC)", "Motivo"], m.versions.map(v => [
+    "v" + v.version, el("span", v.is_champion ? "champion" : (v.stage || "—"), "badge" + (v.is_champion ? " ok" : "")),
+    v.wape == null ? "—" : v.wape.toFixed(4), v.r2 == null ? "—" : v.r2.toFixed(4), (v.created_at || "").replace("T", " ").slice(0, 16) || "—", v.reason || "—"]));
+  const w = m.versions.filter(v => v.wape != null);
+  bars($("vchart"), w.map(v => ["v" + v.version, v.wape, !v.is_champion]), Math.max(...w.map(v => v.wape), 0.0001));
+  $("rule").textContent = m.promotion_rule;
+}
+function renderGov(d) {
+  const g = d.governance, l = g.lineage;
+  $("lineage").replaceChildren(
+    el("div", "Fuente: " + l.source + " · " + l.files_count + " archivos · " + (l.rows_read == null ? "—" : fmt(l.rows_read)) + " filas leídas → " + (l.rows_output == null ? "—" : fmt(l.rows_output)) + " mensuales"),
+    el("div", "Columnas usadas: " + (l.columns_used.join(", ") || "—"), "muted"),
+    el("div", "Dimensiones del cubo: " + (l.cube_dimensions.join(", ") || "ninguna"), "muted"),
+    el("div", "Archivos (primeros 20): " + (l.files.join(" · ") || "—"), "muted"));
+  fill($("checks"), ["Regla", "Resultado", "Detalle"], g.validation.checks.map(c => [c.check, badge(c.ok ? "ok" : (c.severity === "error" ? "error" : "warn")), c.detail]));
+  const dr = g.drift, box = $("drift");
+  if (dr.detected == null) { box.replaceChildren(el("span", "Sin informe de monitoreo.", "muted")); }
+  else {
+    const t = el("table"); fill(t, ["Variable", "PSI", "Deriva"], dr.top_features.map(f => [f.feature, f.psi, badge(f.drift ? "warn" : "ok")]));
+    box.replaceChildren(el("div", (dr.detected ? "Deriva detectada" : "Sin deriva") + ": " + Math.round((dr.share || 0) * 100) + " % de variables (umbral " + Math.round((dr.threshold || 0) * 100) + " %). Referencia " + dr.reference_period + " vs actual " + dr.current_period + "."), t);
+  }
+  const a = g.assistant;
+  $("assist").replaceChildren(el("div", "Modelo: " + a.provider + " / " + a.model + (a.fallback_model ? " (respaldo: " + a.fallback_model + ")" : " (sin modelo de respaldo)")),
+    el("div", "Timeout por llamada: " + a.timeout_seconds + " s · Reintentos: " + a.retries + " · Caché: " + a.cache_ttl_seconds + " s · Auditoría: " + (a.audit_enabled ? "activa" : "apagada"), "muted"));
+  renderAudit(g.audit);
+}
+function renderAudit(rows) {
+  fill($("audit"), ["Cuándo (UTC)", "Pregunta", "Estado", "Herramientas", "Tiempo", "Caché"], rows.map(r => [
+    (r.ts || "").replace("T", " ").slice(0, 19), r.question, badge(String(r.status).startsWith("error") ? "error" : "ok"), (r.tools || []).join(", ") || "—", (r.seconds ?? "—") + " s", r.cached ? "sí" : "no"]));
+}
+async function load() {
+  $("msg").textContent = "Cargando…"; $("msg").className = "muted";
+  try { const d = await api("/ops/summary"); renderFlow(d); renderModel(d); renderGov(d); $("msg").textContent = "Actualizado " + d.generated_at.replace("T", " ") + " UTC"; }
+  catch (e) { $("msg").textContent = e.message; $("msg").className = "err"; }
+}
+async function smoke() {
+  $("runSmoke").disabled = true; $("smoke").replaceChildren(row(["Ejecutando…"]));
+  try {
+    const d = await api("/ops/smoke" + ($("withLlm").checked ? "?llm=true" : ""));
+    fill($("smoke"), ["Prueba", "Resultado", "Tiempo", "Detalle"], d.checks.map(c => [c.name, badge(c.ok ? "ok" : (c.severity === "error" ? "error" : "warn")), c.ms + " ms", c.detail]));
+  } catch (e) { $("smoke").replaceChildren(row([el("span", e.message, "err")])); }
+  finally { $("runSmoke").disabled = false; }
+}
+$("tabs").addEventListener("click", e => {
+  const t = e.target.dataset.t; if (!t) return;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b === e.target));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === "s-" + t));
+});
+$("refresh").onclick = load; $("runSmoke").onclick = smoke;
+load();
+</script>
+</body>
+</html>

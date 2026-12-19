@@ -112,6 +112,7 @@ class LocalModelRegistry:
                 "primary_metric": primary,
                 "created_at": datetime.now(UTC).isoformat(),
                 "stage": "champion" if promoted else "challenger",
+                "reason": reason,  # trazabilidad: por qué se promovió o se rechazó
             }
         )
         if promoted:

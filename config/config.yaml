@@ -118,6 +118,12 @@ assistant:                       # RAG + optimización + agente
   provider: openai_compatible            # anthropic | openai_compatible (Groq, Gemini, Ollama, OpenRouter...)
   model:   gemini-3.8-flash       # la clave va en ANTHROPIC_API_KEY o LLM_API_KEY (.env), nunca aquí
   base_url: https://generativelanguage.googleapis.com/v1beta/openai/   # solo openai_compatible. Ejemplos en docs/ASISTENTE_LLM.md
+  request_timeout_seconds: 20            # tiempo máximo por llamada al LLM (antes 45 s x 5 intentos = ~5 min en el peor caso)
+  retries: 2                             # reintentos ante 429/5xx/timeout, con espera creciente (2 s, 4 s)
+  backoff_seconds: 2
+  fallback_model: null                   # p. ej. un modelo "flash-lite" del mismo proveedor: continuidad si el principal cae
+  cache_ttl_seconds: 600                 # la misma pregunta se responde al instante durante 10 min
+  audit_enabled: true                    # reports/audit/agent_queries.jsonl
   max_tool_rounds: 6
   productivity_per_professional: 600   # supuesto: atenciones/mes por profesional (ajustar con datos reales)
   level_weights: {"0": 1.0, "I": 1.5, "II": 1.2, "III": 1.0}   # prioridad de cobertura por nivel
