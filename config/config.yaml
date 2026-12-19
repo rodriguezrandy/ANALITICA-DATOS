@@ -115,13 +115,14 @@ assistant:                       # RAG + optimización + agente
   chunk_chars: 900
   chunk_overlap: 150
   top_k: 4
-  provider: openai_compatible            # anthropic | openai_compatible (Groq, Gemini, Ollama, OpenRouter...)
-  model:   gemini-3.8-flash       # la clave va en ANTHROPIC_API_KEY o LLM_API_KEY (.env), nunca aquí
-  base_url: https://generativelanguage.googleapis.com/v1beta/openai/   # solo openai_compatible. Ejemplos en docs/ASISTENTE_LLM.md
-  request_timeout_seconds: 20            # tiempo máximo por llamada al LLM (antes 45 s x 5 intentos = ~5 min en el peor caso)
+  provider: anthropic                    # anthropic | openai_compatible (Groq, Gemini, Ollama, OpenRouter...)
+  model:   claude-haiku-5-5       # la clave va en ANTHROPIC_API_KEY o LLM_API_KEY (.env), nunca aquí
+  effort: low                     # menos razonamiento = respuestas más rápidas y baratas
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/   # solo openai_compatible (ignorado con anthropic). Gemini: ver docs/ASISTENTE_LLM.md
+  request_timeout_seconds: 30            # tiempo máximo por llamada al LLM (antes 45 s x 5 intentos = ~5 min en el peor caso)
   retries: 2                             # reintentos ante 429/5xx/timeout, con espera creciente (2 s, 4 s)
   backoff_seconds: 2
-  fallback_model: null                   # p. ej. un modelo "flash-lite" del mismo proveedor: continuidad si el principal cae
+  fallback_model: claude-sonnet-5-5                   # p. ej. un modelo "flash-lite" del mismo proveedor: continuidad si el principal cae
   cache_ttl_seconds: 600                 # la misma pregunta se responde al instante durante 10 min
   audit_enabled: true                    # reports/audit/agent_queries.jsonl
   max_tool_rounds: 6
